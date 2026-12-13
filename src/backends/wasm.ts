@@ -1,9 +1,9 @@
 // Plays a Score v2 through the Rust engine in an AudioWorklet (public/engine/worklet.js).
 // The score loops in the engine; this player reports the position within the loop and the
-// number of the pass, hands live edits over at the next cycle boundary, and completes jumps
+// number of the pass, hands live edits over at the next bar line, and completes jumps
 // with the echoes and reverb that ring at the target (tail.worker.ts).
 
-import type { ScoreV2 } from "../score/types.ts";
+import { barSeconds, type ScoreV2 } from "../score/types.ts";
 import type { SampleData } from "./assets.ts";
 import type { TailReply, TailRequest } from "./tail.worker.ts";
 import { ringTime } from "./timing.ts";
@@ -20,8 +20,8 @@ export interface Playable {
 export interface LiveUpdate {
   /** Increases with every accepted replacement; compare with WasmPlayer.version(). */
   version: number;
-  /** Cycle (from zero, within the playing loop) at which the replacement takes over. */
-  cycle: number;
+  /** Bar (from zero, within the playing loop) at which the replacement takes over. */
+  bar: number;
   /** Hand-over time within the playing loop, in seconds. */
   at: number;
   /** The same instant within the replacement's loop. */
@@ -71,6 +71,7 @@ export class WasmPlayer {
   private pass = 0;
   private finished = false;
   private intensity = 0.7;
+  private muted = new Set<string>();
   private cancelLoad: (() => void) | undefined;
   private active = 0;
   private versions = 0;
@@ -201,6 +202,7 @@ export class WasmPlayer {
       this.sent.set(id, pcm);
     this.cancelLoad = undefined;
     this.setControl("intensity", this.intensity);
+    if (this.muted.size) this.setMutedTracks(this.muted);
   }
   /** Start the loaded score at `from` seconds within its loop. */
   async play(from = 0) {
@@ -258,6 +260,9 @@ export class WasmPlayer {
       for (const [id, pcm] of Object.entries(playable.samples))
         if (this.tailSent.get(id) !== pcm) samples[id] = pcm;
       const bytes = new TextEncoder().encode(JSON.stringify(playable.score));
+      const muted = playable.score.tracks.flatMap((t, i) =>
+        this.muted.has(t.name) ? [i] : [],
+      );
       const request: TailRequest = {
         id: epoch,
         module,
@@ -268,6 +273,7 @@ export class WasmPlayer {
         position: timeline,
         lookback,
         length: Math.min(TAIL_SECONDS, lookback + 1),
+        ...(muted.length ? { muted } : {}),
       };
       this.tails.postMessage(request, [bytes.buffer]);
       for (const [id, pcm] of Object.entries(samples))
@@ -303,7 +309,7 @@ export class WasmPlayer {
     return done;
   }
   /**
-   * Replace the playing score at the next cycle boundary without restarting: notes already
+   * Replace the playing score at the next bar line without restarting: notes already
    * sounding and effect tails finish on the old score, events from the boundary on come from
    * the new one. A newer call supersedes a replacement that has not taken over yet.
    */
@@ -347,6 +353,14 @@ export class WasmPlayer {
   setTrackLevel(name: string, level: number | undefined) {
     this.node?.port.postMessage({ type: "level", track: name, level });
   }
+  /**
+   * Silence every track in `names` right away (and across live swaps and seeks), leaving
+   * all other tracks at their normal level. Used for per-track mute and solo.
+   */
+  setMutedTracks(names: Iterable<string>) {
+    this.muted = new Set(names);
+    this.node?.port.postMessage({ type: "muted", tracks: [...this.muted] });
+  }
   setControl(_name: "intensity", value: number) {
     this.intensity = Math.max(0, Math.min(1, value));
     this.node?.port.postMessage({ type: "intensity", value: this.intensity });
@@ -385,8 +399,8 @@ export class WasmPlayer {
       tail: loop ? 0 : (score.tail ?? 0),
       // Replaced engines ring on for their echoes and reverb.
       ring: Math.max(loop ? 0 : (score.tail ?? 0), ringTime(score, 4) + 0.25),
-      // Live edits hand over at cycle boundaries.
-      bar: 1 / score.cps,
+      // Live edits hand over at bar lines.
+      bar: barSeconds(score),
       // Each track's written level, which live fader moves (setTrackLevel) are relative to.
       lanes: laneLevels(score),
     };

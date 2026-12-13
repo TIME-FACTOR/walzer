@@ -27,13 +27,6 @@ import {
 } from "../src/score/load-packs.ts";
 import { intensityGain, songView, type SongView } from "../src/ui/view.ts";
 import { createEditor, type SourceSnapshot } from "../src/ui/editor.ts";
-import {
-  ConvertError,
-  codeStyle,
-  labelEdits,
-  moduleEdits,
-  type CodeStyle,
-} from "../src/pattern/convert.ts";
 import { Visualizer } from "../src/ui/visualizer.ts";
 import { Arrangement } from "../src/ui/arrangement.ts";
 import {
@@ -50,7 +43,7 @@ import { edgeBlur, scrollBlur } from "../src/ui/blur.ts";
 import { SandboxedCompiler } from "./sandbox.ts";
 import { audioFolder } from "./audio.ts";
 import { icons } from "./icons.ts";
-import { setPlayback } from "../src/ui/pattern-help.ts";
+import { setPlayback } from "../src/ui/notation-help.ts";
 
 // Full-color track inks on near-black, stepping round the hue circle so neighbors differ.
 const colors = [
@@ -129,42 +122,41 @@ app.innerHTML = `
       <section class="reference" aria-labelledby="reference-label">
         <h2 class="label" id="reference-label">Syntax</h2>
         <div class="reference-body">
-          <h3>Tracks are labels</h3>
-          <pre><code>setcpm(<i>120</i> / 4)
-<b>kick</b>: s(<i>"bd*4"</i>).gain(.9)
-<b>bass</b>: note(<i>"&lt;c2 eb2 g1 bb1&gt;*4"</i>)
-  .s(<i>"sawtooth"</i>).lpf(600)
-<b>$</b>: s(<i>"hh*8"</i>).gain(.5)
-<b>_pad</b>: s(<i>"pad"</i>)</code></pre>
-          <p><code>name:</code> lane, <code>$:</code> unnamed, <code>_name:</code> muted. 1 cycle = 1 bar.</p>
-          <h3>Mini-notation</h3>
-          <pre><code>s(<i>"bd ~ sd [hh hh]"</i>)    <em>// steps, rest, group</em>
-note(<i>"&lt;c3 e3&gt; g3"</i>)         <em>// one per cycle</em>
-s(<i>"bd*2 hh!3 cp@2 sd?"</i>)   <em>// faster, repeat, weight, maybe</em>
-s(<i>"bd(3,8), [hh | oh]*4"</i>) <em>// euclid, layer, choice</em>
-n(<i>"0 .. 7"</i>), n(<i>"{0 2 4}%4"</i>) <em>// range, polymeter</em>
-s(<i>"bd:3 . sd sd"</i>)         <em>// sample 3; . groups</em></code></pre>
-          <p><code>~</code>/<code>-</code> rest, <code>_</code> hold. Double quotes = pattern; hover for grid.</p>
-          <h3>Controls</h3>
-          <pre><code>.s(<i>"gm_piano"</i>).gain(<i>"0.6 0.4"</i>)
-.lpf(sine.range(400, 2000).slow(8))
-.adsr(<i>".01:.2:.5:.3"</i>).delay(<i>".25:.125:.4"</i>)
+          <h3>A song</h3>
+          <pre><code>import { degree, note, song, sound } from <i>"walzerjs"</i>;
+const <b>kick</b> = sound(<i>"kick*4"</i>).gain(.9);
+const <b>bass</b> = note(<i>"&lt;c2 eb2 g1 bb1&gt;*4"</i>)
+  .sound(<i>"sawtooth"</i>).lpf(600);
+const <b>lead</b> = degree(<i>"0 2 4 7"</i>).scale(<i>"C4:minor"</i>);
+export default song(
+  { title: <i>"Tide"</i>, bpm: 120, bars: 8 },
+  { kick, bass, 0.5: { lead } });</code></pre>
+          <p>Tracks are parts by name; a number groups the tracks that enter at that intensity. One round of a string is one bar.</p>
+          <h3>Notation</h3>
+          <pre><code>sound(<i>"kick ~ snare [hh hh]"</i>)  <em>// steps, rest, group</em>
+note(<i>"&lt;c3 e3&gt; g3"</i>)          <em>// one per bar</em>
+sound(<i>"kick*2 hh!3 cp@2 sd?"</i>)  <em>// faster, repeat, weight, maybe</em>
+sound(<i>"kick(3,8), [hh | oh]*4"</i>) <em>// rhythm, together, choice</em>
+degree(<i>"0..7"</i>)                  <em>// range</em>
+degree(<i>"[0 2 4 7 4]%8"</i>)         <em>// stepped cycling</em>
+sound(<i>"hh:3 _ sd sd"</i>)          <em>// variant 3, hold</em></code></pre>
+          <p><code>~</code>, <code>-</code> or <code>.</code> rest, <code>_</code> hold. Hover a string for its grid.</p>
+          <h3>Sound</h3>
+          <pre><code>.sound(<i>"grand"</i>).gain(<i>"0.6 0.4"</i>)
+.lpf(sine.slow(8).range(400, 2000))
+.adsr(.01, .2, .5, .3).delay(.25, .125, .4)
 .room(.3).pan(<i>"&lt;0.3 0.7&gt;"</i>)</code></pre>
-          <p>Numbers, patterns, or signals.</p>
+          <p>Numbers, notation strings or signals, read when each note starts.</p>
           <h3>Harmony</h3>
-          <pre><code><b>keys</b>: chord(<i>"&lt;C^7 A7 Dm7 G7&gt;"</i>).voicing()
-<b>arp</b>: n(<i>"0 1 2 3"</i>).chord(<i>"&lt;Am F&gt;"</i>).voicing()
-<b>lead</b>: n(<i>"0 2 4 7"</i>).scale(<i>"D4:minor"</i>)</code></pre>
+          <pre><code>chord(<i>"&lt;Cmaj7 A7 Dm7 G7&gt;"</i>).voicing()
+chord(<i>"&lt;Am F&gt;"</i>).arp(<i>"0 1 2 1"</i>)
+degree(<i>"0 2 4 7"</i>).scale(<i>"D4:minor"</i>)</code></pre>
+          <h3>Arrangement</h3>
+          <pre><code>note(<i>"a4 c5"</i>).during(<i>"4-8"</i>)
+chord(<i>"&lt;Am F&gt;"</i>).duck(.4, .18)   <em>// dips with the kick</em></code></pre>
           <h3>Sounds</h3>
-          <p>Bundled: <code>bd sd hh oh cp rim</code>. On demand: <code>gm_*</code>, VCSL. <code>samples('github:…')</code> loads a sample map.</p>
-          <p><b>Opt-in packs:</b> Dirt-Samples names and <code>.bank()</code> drum machines play only after <code>samples('github:tidalcycles/dirt-samples')</code> or <code>samples('github:geikha/tidal-drum-machines')</code>. Pasted code gets that line automatically. Neither pack has a verified license: they are fetched at runtime, so do not ship them.</p>
-          <h3>Song</h3>
-          <pre><code>song({ title: <i>"Tide"</i>, bpm: 120, bars: 8 })
-<b>pad</b>: chord(<i>"&lt;Am F&gt;"</i>).voicing()
-  .s(<i>"supersaw"</i>).intensity(.5)
-<b>lead</b>: note(<i>"a4 c5"</i>).during(<i>"4-8"</i>)</code></pre>
-          <h3>Pasted code</h3>
-          <p>Code written for other live-coding environments is experimental: some of it plays, much of it may not, and nothing is guaranteed.</p>
+          <p>Bundled: <code>kick snare hh oh cp rim</code> and more. On demand: <code>gm_*</code>, VCSL. <code>samples('github:…')</code> loads a sample map.</p>
+          <p><b>Opt-in packs:</b> Dirt-Samples names and <code>.bank()</code> drum machines play only after <code>samples('github:tidalcycles/dirt-samples')</code> or <code>samples('github:geikha/tidal-drum-machines')</code>. Neither pack has a verified license: they are fetched at runtime, so do not ship them.</p>
         </div>
       </section>
 
@@ -177,10 +169,6 @@ s(<i>"bd:3 . sd sd"</i>)         <em>// sample 3; . groups</em></code></pre>
         <span class="file"><span id="filename">composition.music.js</span><span id="dirty" class="dirty" hidden>edited</span></span>
         <span class="pane-tools">
           <span id="compile-state" class="compile-state" data-state="idle" aria-live="off"></span>
-          <span class="code-style" role="group" aria-label="Code style">
-            <button id="style-labels" class="text-button" data-style="labels" aria-pressed="false" title="Labeled tracks">Labels</button>
-            <button id="style-module" class="text-button" data-style="module" aria-pressed="true" title="JavaScript module">Module</button>
-          </span>
           <span class="history" role="group" aria-label="History">
             <button id="undo" class="text-button icon-only" aria-label="Undo" aria-keyshortcuts="${mac ? "Meta+Z" : "Control+Z"}" title="Undo (${mod}+Z)" disabled>${icons.undo}</button>
             <button id="redo" class="text-button icon-only" aria-label="Redo" aria-keyshortcuts="${mac ? "Meta+Shift+Z" : "Control+Shift+Z Control+Y"}" title="Redo (${mod}+Shift+Z)" disabled>${icons.redo}</button>
@@ -261,7 +249,7 @@ s(<i>"bd:3 . sd sd"</i>)         <em>// sample 3; . groups</em></code></pre>
     </div>
     <div class="credits-body">
       <p class="credits-copyright">Copyright © 2026 Dominik Scholz · MIT</p>
-      <p>Walzer's own code, example songs and sounds are <strong>MIT</strong> licensed. Third-party parts keep their licenses: the <code>z_*</code> synth ported from ZzFX (MIT), Tonal's scale data (MIT) and the sounds below.</p>
+      <p>Walzer's own code, example songs and sounds are <strong>MIT</strong> licensed. Third-party parts keep their licenses: the <code>z_*</code> synth ported from ZzFX (MIT) and the sounds below.</p>
       <h3>Sounds</h3>
       <dl class="credits-list">
         <div><dt><a href="https://github.com/tidalcycles/uzu-drumkit" target="_blank" rel="noreferrer">uzu-drumkit</a></dt><dd>drum kit</dd><dd class="credits-license">Unlicense</dd></div>
@@ -272,7 +260,7 @@ s(<i>"bd:3 . sd sd"</i>)         <em>// sample 3; . groups</em></code></pre>
       </dl>
       <p class="credits-note">Dirt-Samples and the drum machines pack are opt-in: they play only in a song that loads them with <code>samples('github:…')</code>, straight from GitHub; Walzer never ships them, does not write them to its sample cache and requests them with <code>no-store</code>. Neither has a verified license, so do not ship them or exports that contain them.</p>
       <h3>Software</h3>
-      <p>CodeMirror, Lezer, Phosphor, fundsp, RustFFT, serde (MIT / Apache-2.0 / Zlib).</p>
+      <p>CodeMirror, Lezer, Tonal, Phosphor, fundsp, RustFFT, serde (MIT / Apache-2.0 / Zlib).</p>
       <p><a href="${import.meta.env.BASE_URL}THIRD_PARTY_NOTICES.txt" target="_blank" rel="noreferrer">Third-party notices</a></p>
     </div>
   </dialog>
@@ -284,6 +272,32 @@ const play = $<HTMLButtonElement>("play"),
   studio = $("studio"),
   intensityInput = $<HTMLInputElement>("intensity");
 
+// The open song, the intensity and the unsaved edits outlive a reload (#10). Each draft
+// keeps the example source it was edited from, so a changed example (a new release of
+// the hosted page, a file rewritten on the dev server) is not hidden behind an old draft.
+const sessionKey = "walzer:session";
+interface Session {
+  exampleId?: unknown;
+  intensity?: unknown;
+  drafts?: Record<string, { text?: unknown; base?: unknown }>;
+}
+function loadSession(): Session {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(sessionKey) ?? "{}");
+    return value && typeof value === "object" ? value : {};
+  } catch {
+    return {};
+  }
+}
+const session = loadSession();
+/** The song the editor opens with: the one open before a reload, else the first. */
+function startExample() {
+  const id = session.exampleId;
+  if (typeof id === "string" && exampleById(id)) return id;
+  return examples[0]?.id ?? "composition";
+}
+const savedIntensity = session.intensity;
+
 let score: SongView | undefined,
   player: WasmPlayer | undefined,
   playing = false,
@@ -292,13 +306,38 @@ let score: SongView | undefined,
   loading = false,
   // Where Play starts while stopped (seconds within the loop); set by clicking the timeline.
   cue = 0,
-  intensity = 0.7,
-  currentExample = examples[0]?.id ?? "composition",
+  intensity =
+    typeof savedIntensity === "number" &&
+    savedIntensity >= 0 &&
+    savedIntensity <= 1
+      ? savedIntensity
+      : 0.7,
+  currentExample = startExample(),
   generation = 0,
   lastClock = "",
   lastLoop = "";
 let renderWorker: Worker | undefined, audioContext: AudioContext | undefined;
 const drafts = new Map<string, string>();
+for (const [id, draft] of Object.entries(session.drafts ?? {})) {
+  const base = exampleById(id)?.source;
+  if (
+    base !== undefined &&
+    draft?.base === base &&
+    typeof draft.text === "string"
+  )
+    drafts.set(id, draft.text);
+}
+function saveSession() {
+  const saved: Session["drafts"] = {};
+  for (const [id, text] of drafts)
+    saved[id] = { text, base: exampleById(id)?.source };
+  try {
+    localStorage.setItem(
+      sessionKey,
+      JSON.stringify({ exampleId: currentExample, intensity, drafts: saved }),
+    );
+  } catch {}
+}
 
 type StatusKind = "idle" | "busy" | "playing" | "error";
 const status = (text: string, kind: StatusKind = "idle") => {
@@ -362,7 +401,7 @@ async function withSamples(
  */
 function firstUse(compiled: CompiledScore, from: number, ahead: number) {
   const { score, sources } = compiled;
-  const length = score.cycles / score.cps;
+  const length = score.seconds;
   const wait = new Map<string, number>();
   for (const e of score.events) {
     const src = e.src as { sample?: string; wavetable?: string };
@@ -445,43 +484,17 @@ function showHistory() {
   $<HTMLButtonElement>("undo").disabled = !undo;
   $<HTMLButtonElement>("redo").disabled = !redo;
 }
-/** Marks which style the code is written in (src/pattern/convert.ts). */
-function showStyle(text = editor.text()) {
-  const style = codeStyle(text);
-  for (const button of document.querySelectorAll<HTMLButtonElement>(
-    "[data-style]",
-  ))
-    button.setAttribute("aria-pressed", String(button.dataset.style === style));
-}
-/** Rewrites the code in the other style, as one undoable edit. */
-function convertCode(to: CodeStyle) {
-  const text = editor.text();
-  if (codeStyle(text) === to) return;
-  try {
-    const changes = to === "module" ? moduleEdits(text) : labelEdits(text);
-    editor.apply(changes, { reveal: false });
-    status(
-      to === "module"
-        ? "Now a JavaScript module: import it in your app, or keep editing here."
-        : "Back to labels: each labeled line is a track.",
-      playing ? "playing" : "idle",
-    );
-  } catch (error) {
-    if (!(error instanceof ConvertError)) throw error;
-    status(error.message, "error");
-  }
-}
 function edited() {
   const example = exampleById(currentExample);
   const text = editor.text();
-  showStyle(text);
   const dirty = !!example && text !== example.source;
   dirty ? drafts.set(currentExample, text) : drafts.delete(currentExample);
+  saveSession();
   setDirty(dirty);
   if (!loading)
     status(
       playing
-        ? "Edited. If it compiles, it takes over at an upcoming cycle."
+        ? "Edited. If it compiles, it takes over at an upcoming bar."
         : "Edited. Press Play to hear it.",
       playing ? "playing" : "idle",
     );
@@ -668,7 +681,7 @@ async function preview() {
     const added = pasteNeeds(value.snapshot.text, needs);
     if (added.length) void addOptIns(value.snapshot.text, added);
     clearTimeout(errorTimer);
-    // Code, score and track view stay in step; only audio waits for the next cycle.
+    // Code, score and track view stay in step; only audio waits for the next bar.
     if (!loading) {
       showScore(value, !playing);
       showAudio(value);
@@ -708,8 +721,8 @@ async function preview() {
 
 interface Version extends Compiled {
   version: number;
-  /** Cycle of the loop at which this version took over. */
-  cycle: number;
+  /** Bar of the loop at which this version took over. */
+  bar: number;
   snapshot: SourceSnapshot;
   /** Set once the snapshot was released (its spans are installed or dropped). */
   released?: boolean;
@@ -736,7 +749,7 @@ function clearLive() {
   editor.setSourceMap(null);
 }
 // Each live replacement builds an engine on the audio thread, so send at most one per 150 ms
-// and only the newest; it still takes over at the same cycle boundary.
+// and only the newest; it still takes over at the same bar line.
 let liveValue: Compiled | undefined,
   liveTimer: ReturnType<typeof setTimeout> | undefined,
   liveBusy = false,
@@ -777,7 +790,7 @@ async function hotSwap(value: Compiled) {
     id = ++swapToken,
     source = value.snapshot.text;
   setCompileState("pending");
-  const entry: Version = { ...value, version: -1, cycle: 0 };
+  const entry: Version = { ...value, version: -1, bar: 0 };
   try {
     const prepared = await withSamples(value.compiled, (text) => {
       if (id === swapToken) status(text, "playing");
@@ -787,12 +800,12 @@ async function hotSwap(value: Compiled) {
     const update: LiveUpdate = await target!.update(prepared);
     if (token !== generation || target !== player) return forget(entry);
     entry.version = update.version;
-    entry.cycle = update.cycle;
+    entry.bar = update.bar;
     queued.set(update.version, entry);
     if (id !== swapToken || source !== editor.text()) return;
-    setCompileState("queued", undefined, update.cycle + 1);
+    setCompileState("queued", undefined, update.bar + 1);
     status(
-      `Change compiled. It takes over at bar ${update.cycle + 1}.${missingText(prepared)}${warningText(value.compiled.warnings)}`,
+      `Change compiled. It takes over at bar ${update.bar + 1}.${missingText(prepared)}${warningText(value.compiled.warnings)}`,
       "playing",
     );
   } catch (error) {
@@ -830,7 +843,7 @@ async function fillIn(
   if (score === value.view) arrangement.setAudio(prepared);
   if (swap === swapToken)
     status(
-      `Playing. Every sound is in from bar ${update.cycle + 1}.${missingText(prepared)}${warningText(value.compiled.warnings)}`,
+      `Playing. Every sound is in from bar ${update.bar + 1}.${missingText(prepared)}${warningText(value.compiled.warnings)}`,
       "playing",
     );
 }
@@ -857,10 +870,10 @@ function followVersion() {
     visualizer.setScore(entry.view);
     arrangement.setIntensity(intensity);
     if (!queued.size && entry.snapshot.text === editor.text()) {
-      setCompileState("live", undefined, entry.cycle + 1);
+      setCompileState("live", undefined, entry.bar + 1);
       // A seek while paused switches to the change without playing it yet.
       if (!paused)
-        status(`Playing your change from bar ${entry.cycle + 1}.`, "playing");
+        status(`Playing your change from bar ${entry.bar + 1}.`, "playing");
     }
     editor.setSourceMap(entry.snapshot, entry.compiled.spans);
     forget(entry);
@@ -925,8 +938,13 @@ class Highlighter {
     const light = (i: number) => {
       const event = events[i]!;
       const track = entry.view.tracks[event.track];
-      // Layers faded out by the intensity control are not sounding.
-      if (!track || intensityGain(track.intensity, intensity) < 0.05) return;
+      // Layers faded out by intensity or silenced by mute/solo are not sounding.
+      if (
+        !track ||
+        intensityGain(track.intensity, intensity) < 0.05 ||
+        arrangement.isSilenced(track.name)
+      )
+        return;
       for (const span of spansOf[i] ?? [])
         if (!lit.has(span)) lit.set(span, colors[event.track % colors.length]!);
     };
@@ -982,7 +1000,7 @@ const visualizer = new Visualizer($("viz-live"), $("viz-static"), {
   analyser: () => player?.getAnalyser(),
   position: () => player?.position() ?? 0,
 });
-// Pattern hovers follow the playing score's clock.
+// Notation hovers follow the playing score's clock.
 setPlayback(() =>
   playing && score && player
     ? { seconds: player.position(), bpm: score.bpm }
@@ -1009,14 +1027,18 @@ function editFromArrangement(what: string, changes: () => SourceChange[]) {
   }
   status(
     playing
-      ? `${what} written to the code. It takes over at the next cycle.`
+      ? `${what} written to the code. It takes over at the next bar.`
       : `${what} written to the code.`,
     playing ? "playing" : "idle",
   );
   return true;
 }
-// A gain slider is heard as it moves; the code it writes takes over at the next cycle.
+// A gain slider is heard as it moves; the code it writes takes over at the next bar.
 arrangement.onLevel = (track, level) => player?.setTrackLevel(track, level);
+arrangement.onMix = (silenced, summary) => {
+  player?.setMutedTracks(silenced);
+  if (summary) status(summary, playing ? "playing" : "idle");
+};
 arrangement.editing = {
   windows(track) {
     try {
@@ -1235,7 +1257,7 @@ async function start() {
     compiled = true;
     setCompileState("ok");
     showScore(value);
-    sounding = { ...value, version: 0, cycle: 0 };
+    sounding = { ...value, version: 0, bar: 0 };
     status("Loading instruments…", "busy");
     // Start without waiting for every sample: once the sounds of the first
     // seconds are in, play; the rest join at the next bar as they arrive.
@@ -1274,6 +1296,7 @@ async function start() {
     }
     await resumed;
     next.setControl("intensity", intensity);
+    next.setMutedTracks(arrangement.silencedTracks());
     await next.play(from < value.view.seconds + value.view.tail ? from : 0);
     if (token !== generation) {
       next.dispose();
@@ -1335,10 +1358,11 @@ async function choose(id: string) {
   const example = exampleById(id);
   if (!example) return;
   stop();
+  arrangement.resetMix();
   const token = generation;
   currentExample = id;
+  saveSession();
   editor.setText(drafts.get(id) ?? example.source);
-  showStyle();
   setDirty(drafts.has(id));
   $("filename").textContent = `${id}.music.js`;
   $("library-title").textContent = example.title;
@@ -1430,10 +1454,6 @@ libraryButtons.forEach((button, i) => {
     next[Math.min(column, next.length - 1)]!.focus();
   };
 });
-for (const button of document.querySelectorAll<HTMLButtonElement>(
-  "[data-style]",
-))
-  button.onclick = () => convertCode(button.dataset.style as CodeStyle);
 $("undo").onclick = () => editor.undo();
 $("redo").onclick = () => editor.redo();
 $("revert").onclick = () => {
@@ -1458,6 +1478,7 @@ intensityInput.oninput = () => {
   slider.setValue(intensity);
   player?.setControl("intensity", intensity);
   arrangement.setIntensity(intensity);
+  saveSession();
 };
 /** The code collapses to a rail beside the timeline, like a sidebar. */
 const codeKey = "walzer:code-collapsed";
@@ -1529,7 +1550,7 @@ document.addEventListener("keydown", (e) => {
     (e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "Home")
   ) {
     e.preventDefault();
-    // Step to the bar (cycle) line before or after the playhead; the loop wraps.
+    // Step to the bar line before or after the playhead; the loop wraps.
     const bar = score.seconds / score.bars,
       length = score.seconds + score.tail,
       at = playing ? (player?.position() ?? 0) : cue;
@@ -1658,6 +1679,7 @@ window.addEventListener("beforeunload", () => {
   renderWorker?.terminate();
 });
 setPlayButton("idle");
+intensityInput.value = String(Math.round(intensity * 100));
 intensityInput.dispatchEvent(new Event("input"));
 if (examples.length) void choose(currentExample);
 else status("No examples found in examples/*.music.js.", "error");

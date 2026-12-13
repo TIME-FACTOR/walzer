@@ -10,7 +10,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
-import { evaluate } from "../src/pattern/evaluate.ts";
+import { evaluate } from "../src/core/run.ts";
+import { CHORDS } from "../src/core/theory.ts";
 import { compileProgram, validateScore } from "../src/score/index.ts";
 import { isUnverifiedSource } from "../src/score/opt-in.ts";
 import { describeSound, findBank } from "../src/score/samples.ts";
@@ -36,44 +37,38 @@ function blocks(file: string): { lang: string; code: string; line: number }[] {
   return found;
 }
 
-for (const file of DOCS) {
-  const songs = blocks(file).filter((b) => b.lang === "js");
-
-  test(`${file} has song examples`, () => {
-    assert.ok(songs.length > 0);
-  });
-
-  for (const { code, line } of songs)
-    test(`${file}:${line} compiles`, () => {
+test("every song in the documentation compiles", () => {
+  for (const file of DOCS) {
+    const songs = blocks(file).filter((b) => b.lang === "js");
+    assert.ok(songs.length > 0, `${file} has song examples`);
+    for (const { code, line } of songs) {
+      const at = `${file}:${line}`;
       const program = evaluate(code);
       const { score, warnings } = compileProgram(program);
-      assert.deepEqual(program.warnings, []);
-      assert.deepEqual(warnings, []);
-      assert.deepEqual(validateScore(score), []);
-      assert.ok(score.events.length > 0, "plays something");
-    });
-}
+      assert.deepEqual(program.warnings, [], `${at}: runs without warnings`);
+      assert.deepEqual(warnings, [], `${at}: compiles without warnings`);
+      assert.deepEqual(validateScore(score), [], `${at}: valid score`);
+      assert.ok(score.events.length > 0, `${at}: plays something`);
+    }
+  }
+});
 
-test("the chord symbols the reference names are voiced", () => {
-  for (const symbol of [
-    "Cm",
-    "C7",
-    "C^7",
-    "Cmaj7",
-    "Cm7",
-    "Cm9",
-    "Csus4",
-    "Cadd9",
-    "Co",
-    "Ch7",
-    "C13",
+test("every chord symbol is voiced, with a slash bass or an octave too", () => {
+  const symbols = [
+    ...Object.keys(CHORDS).map((quality) => `C${quality}`),
     "D/F#",
+    "Bbm7/Eb",
     "C3:m7",
-  ]) {
-    const program = evaluate(`chord("${symbol}").voicing()`);
+    "F#2:maj7",
+  ];
+  assert.ok(symbols.length > 30);
+  for (const symbol of symbols) {
+    const program = evaluate(
+      `export default song({ bars: 1 }, { a: chord("${symbol}").voicing() });`,
+    );
     const { score, warnings } = compileProgram(program);
     assert.deepEqual(warnings, [], symbol);
-    assert.ok(score.events.length >= 3, `${symbol} has notes`);
+    assert.ok(score.events.length >= 2, `${symbol} has notes`);
   }
 });
 
@@ -107,30 +102,26 @@ function embedSong(): string {
 }
 
 /** A name a help example uses, and where it is used. */
-type HelpName = { use: "sound" | "ir" | "bank"; name: string };
+type HelpName = { use: "sound" | "bank"; name: string };
 
 /**
- * The names in help text's examples, each in its own context: sound names of `s(…)`,
- * `sound(…)`, impulse responses of `ir(…)`, banks of `bank(…)`, and
- * the value column of the control table (`s | "bd sd" | …`). Any quote counts, escaped
- * or not.
+ * The names in help text's examples, each in its own context: sound names of `sound(…)`,
+ * banks of `bank(…)`, and the value column of the sound-method table
+ * (`sound | "bd sd" | …`). Any quote counts, escaped or not.
  */
 function helpExampleNames(text: string): HelpName[] {
   const found: HelpName[] = [];
   const add = (use: string, value: string) => {
-    const kind =
-      use === "s" || use === "sound" ? "sound" : (use as "ir" | "bank");
-    // Whole mini-notation atoms (`808bd:3*2` names `808bd`), digits included.
+    const kind = use === "bank" ? "bank" : "sound";
+    // Whole notation atoms (`808bd:3*2` names `808bd`), digits included.
     for (const word of value.split(/[\s[\]<>{}(),|.~]+/)) {
       const atom = word.split(/[:*/!@?%^]/)[0]!;
       if (atom) found.push({ use: kind, name: atom });
     }
   };
-  for (const m of text.matchAll(
-    /\b(s|sound|ir|bank)\s*\(\s*\\?["'`]([^"'`\\$]*)/g,
-  ))
+  for (const m of text.matchAll(/\b(sound|bank)\s*\(\s*\\?["'`]([^"'`\\$]*)/g))
     add(m[1]!, m[2]!);
-  for (const m of text.matchAll(/^(s|sound|ir|bank) \| (.*?) \|/gm))
+  for (const m of text.matchAll(/^(sound|bank) \| (.*?) \|/gm))
     for (const value of m[2]!.matchAll(/"([^"]*)"/g)) add(m[1]!, value[1]!);
   return found;
 }
@@ -160,13 +151,15 @@ function helpSnippets(): { name: string; code: string }[] {
       const plain = m[1]!
         .replace(/<[^>]+>/g, "")
         .replace(/&\w+;/g, (e) => entities[e] ?? e);
-      // A chain of controls is shown without its pattern; one-line examples stand alone.
+      // A chain of sound methods is shown without its part; one-line examples are a
+      // track each.
       const lines = plain.split("\n").map((l) => l.replace(/\s*\/\/.*$/, ""));
-      const code = plain.startsWith(".")
-        ? `$: note("c3 e3")${plain}`
-        : /^(\w+:|\$:|_\w+:|d\d|setcpm|song)/m.test(plain)
-          ? plain
-          : lines.map((l) => `$: ${l}`).join("\n");
+      const tracks = plain.startsWith(".")
+        ? `a: note("c3 e3")${lines.join("")}`
+        : lines.map((l, n) => `t${n}: ${l}`).join(", ");
+      const code = /\bsong\(/.test(plain)
+        ? plain
+        : `export default song({}, { ${tracks} });`;
       return { name: `help snippet ${i + 1}`, code };
     },
   );
@@ -197,64 +190,63 @@ test("the shipped material is found", () => {
   assert.ok(names.filter((n) => n.startsWith("docs/API.md")).length >= 4);
 });
 
-test("the help tables' examples name no sound or bank of an opt-in pack", () => {
+test("the help tables and the editor's quick reference name no sound or bank of an opt-in pack", () => {
   const names: HelpName[] = [];
   for (const file of readdirSync("src/ui/help")) {
     const text = readFileSync(`src/ui/help/${file}`, "utf8");
     names.push(...helpExampleNames(text));
     assert.deepEqual(optInExampleNames(text), [], file);
   }
-  for (const use of ["sound", "ir", "bank"])
+  for (const use of ["sound", "bank"])
     assert.ok(
       names.some((n) => n.use === use),
-      `the ${use} examples are found`,
+      `the ${use} examples of the help tables are found`,
     );
-});
 
-test("the editor's quick reference names no sound or bank of an opt-in pack", () => {
-  // Inline examples too, not only the <pre><code> blocks that are compiled below.
+  // The quick reference's inline examples too, not only the <pre><code> blocks that are
+  // compiled below.
   const text = readFileSync("web/main.ts", "utf8");
   const spans = [...text.matchAll(/<code>([\s\S]*?)<\/code>/g)].map((m) =>
     m[1]!.replace(/<[^>]+>/g, "").replace(/&quot;/g, '"'),
   );
-  assert.ok(spans.length >= 20, "the inline examples are found");
-  for (const span of spans) assert.deepEqual(optInExampleNames(span), [], span);
+  assert.ok(spans.length >= 12, "the inline examples are found");
+  for (const span of spans)
+    assert.deepEqual(optInExampleNames(span), [], `web/main.ts: ${span}`);
 });
 
 test("the help-example check catches each form of an opt-in name", () => {
   for (const [row, expected] of [
-    [`  example: "s('arpy')",`, "sound arpy"],
-    [`  example: 'room(0.5).ir("arpy")',`, "ir arpy"],
-    [`  example: 's("bd").bank("tr909")',`, "bank tr909"],
-    [`s | "arpy" | The sound.`, "sound arpy"],
-    [`  example: 's("808")',`, "sound 808"],
-    [`  example: 's("<bd 808bd:3*2>")',`, "sound 808bd"],
-    [`  example: 'ir("808bd")',`, "ir 808bd"],
+    [`  example: "sound('arpy')",`, "sound arpy"],
+    [`  example: 'sound("bd").bank("tr909")',`, "bank tr909"],
+    [`sound | "arpy" | The sound.`, "sound arpy"],
+    [`  example: 'sound("808")',`, "sound 808"],
+    [`  example: 'sound("<bd 808bd:3*2>")',`, "sound 808bd"],
   ] as const)
     assert.deepEqual(optInExampleNames(row), [expected], row);
 });
 
-for (const { name, code } of SHIPPED)
-  test(`${name} selects only sounds with a verified licence`, () => {
+test("the shipped material selects only sounds with a verified licence", () => {
+  for (const { name, code } of SHIPPED) {
     const program = evaluate(code);
-    assert.deepEqual(program.warnings, []);
+    assert.deepEqual(program.warnings, [], `${name}: runs without warnings`);
     const { score, warnings, sources, needsOptIn } = compileProgram(program);
-    assert.ok(score.events.length > 0, "plays something");
-    assert.equal(needsOptIn, undefined, "needs no opt-in pack");
+    assert.ok(score.events.length > 0, `${name}: plays something`);
+    assert.equal(needsOptIn, undefined, `${name}: needs no opt-in pack`);
     assert.deepEqual(
       warnings.filter((w) => /unknown|no sound|samples\(/i.test(w)),
       [],
-      "no unknown or missing sound",
+      `${name}: no unknown or missing sound`,
     );
     for (const [id, source] of Object.entries(sources)) {
       assert.doesNotMatch(
         id,
         /^(dirt|tdm)\//,
-        `${id} comes from an opt-in pack`,
+        `${name}: ${id} comes from an opt-in pack`,
       );
       assert.ok(
         !isUnverifiedSource(source, id),
-        `${id} has a verified licence`,
+        `${name}: ${id} has a verified licence`,
       );
     }
-  });
+  }
+});

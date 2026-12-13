@@ -57,7 +57,7 @@ import {
   searchKeymap,
 } from "@codemirror/search";
 import { tags as t } from "@lezer/highlight";
-import { loadHelp, patternHelp, stringContext } from "./pattern-help.ts";
+import { loadHelp, notationHelp, stringContext } from "./notation-help.ts";
 import { miniTokens } from "./mini-tokens.ts";
 
 /* ---------- Syntax colors: JavaScript structure ---------- */
@@ -89,7 +89,7 @@ const highlight = HighlightStyle.define([
   { tag: t.invalid, color: "var(--danger)" },
 ]);
 
-/* ---------- Mini-notation colors inside pattern strings ---------- */
+/* ---------- Notation colors inside strings ---------- */
 
 const marks = {
   rest: Decoration.mark({ class: "mn-rest" }),
@@ -103,9 +103,12 @@ const marks = {
   bar: Decoration.mark({ class: "mn-bar" }),
   span: Decoration.mark({ class: "mn-span" }),
 };
-const rangeBody =
-  /^\s*\d+(?:\.\d+)?-\d+(?:\.\d+)?(?:[\s,]+\d+(?:\.\d+)?-\d+(?:\.\d+)?)*\s*$/;
-const SOUND_USES = new Set(["s", "sound", "bank"]);
+/** A bar number as .during() reads it: 4, 4.5 or .5. */
+const BAR = String.raw`(?:\d+(?:\.\d+)?|\.\d+)`;
+const rangeBody = new RegExp(
+  String.raw`^\s*${BAR}-${BAR}(?:[\s,]+${BAR}-${BAR})*\s*$`,
+);
+const SOUND_USES = new Set(["sound", "bank"]);
 
 function miniNotation(view: EditorView): DecorationSet {
   const builder = new RangeSetBuilder<Decoration>();
@@ -119,13 +122,13 @@ function miniNotation(view: EditorView): DecorationSet {
         const start = node.from + 1,
           body = state.doc.sliceString(start, node.to - 1);
         if (body.includes("${")) return;
-        // Only strings the syntax shows to be patterns: arguments of calls, strings a
+        // Only strings the syntax shows to be notation: arguments of calls, strings a
         // method is called on, and constants used as either.
         const site = stringContext(state, node.node);
         if (!site) return;
         if (site.use === "during") {
           if (!rangeBody.test(body)) return;
-          for (const match of body.matchAll(/\d+(?:\.\d+)?|-/g)) {
+          for (const match of body.matchAll(new RegExp(`${BAR}|-`, "g"))) {
             const at = start + match.index!;
             builder.add(
               at,
@@ -155,7 +158,6 @@ function miniNotation(view: EditorView): DecorationSet {
               break;
             case "layer":
             case "choice":
-            case "group":
               builder.add(at, end, marks.group);
               break;
             case "atom": {
@@ -363,11 +365,12 @@ const liveField = StateField.define<LiveState>({
 const songKeys = [
   "title",
   "bpm",
-  "cpm",
   "bars",
   "seed",
   "loop",
   "tail",
+  "polyphony",
+  "each",
   "master",
 ].map((label): Completion => ({
   label,
@@ -378,11 +381,10 @@ const constKeyword: Completion = {
   label: "const",
   type: "keyword",
   detail: 'changes = "<Am7 D7>"',
-  info: "Name a pattern or a progression once, then use it in several tracks.",
+  info: "Name a part or a progression once, then use it in several tracks.",
   apply: "const ",
 };
 const declared = /^[ \t]*(?:const|let)\s+([A-Za-z_$][\w$]*)\s*=/gm;
-const labeled = /^[ \t]*([A-Za-z_$][\w$]*)\s*:(?!:)/gm;
 
 // String context comes from the line text, so it also works while a quote is unclosed.
 const jsString = /(?:\.|\b)([A-Za-z_$][\w$]*)\(\s*["'`]([^"'`]*)$/;
@@ -402,9 +404,9 @@ async function dslCompletion(
     const word = context.matchBefore(/[\w#^-]*$/);
     const from = word ? word.from : context.pos;
     const valid = /^[\w#^-]*$/;
-    const use = help.controlHelp(call)?.canonical ?? call;
+    const use = call;
     const optIns = help.documentOptIns(state.doc.toString());
-    if (use === "s")
+    if (use === "sound")
       return {
         from,
         options: help.soundOptions(lists, optIns),
@@ -416,8 +418,8 @@ async function dslCompletion(
     }
     if (use === "scale" && /:[\w ]*$/.test(inner))
       return { from, options: lists.scales, validFor: /^[\w ]*$/ };
-    if (use === "chord" || use === "rootNotes") {
-      // A quality after the root letter: "C" then m7, ^7, …
+    if (use === "chord") {
+      // A quality after the root letter: "C" then m7, maj7, …
       const root = /[A-G][#b]?([\w#^-]*)$/.exec(inner);
       if (!root) return null;
       return {
@@ -426,9 +428,9 @@ async function dslCompletion(
         validFor: valid,
       };
     }
-    if (use === "dictionary" || call === "dict")
-      return { from, options: lists.dictionaries, validFor: valid };
     if (use === "mode") return { from, options: lists.modes, validFor: valid };
+    if (use === "voicing")
+      return { from, options: lists.voicings, validFor: valid };
     if (use === "vowel")
       return { from, options: lists.vowels, validFor: valid };
     return null;
@@ -456,11 +458,6 @@ async function dslCompletion(
     if (!names.has(label!)) {
       names.add(label!);
       own.push({ label: label!, type: "variable", detail: "const" });
-    }
-  for (const [, label] of doc.matchAll(labeled))
-    if (!names.has(label!) && label !== "$") {
-      names.add(label!);
-      own.push({ label: label!, type: "variable", detail: "track" });
     }
   return {
     from,
@@ -633,7 +630,7 @@ export function createEditor(
     // Lower precedence: nested inside the JS string highlight, so its colors win.
     Prec.low(miniNotationPlugin),
     autocompletion({ override: [dslCompletion], icons: false }),
-    patternHelp,
+    notationHelp,
     tooltips({ parent: document.body }),
     EditorState.tabSize.of(2),
     Prec.highest(

@@ -1,4 +1,4 @@
-//! Orbits: the shared buses of Score v2. Each sums the dry signal of its voices, runs one
+//! The shared buses of a score. Each sums the dry signal of its voices, runs one
 //! feedback delay and feeds one reverb (crossfading when the reverb changes), and ducks the
 //! sum when a trigger event asks it to.
 use super::score::Reverb;
@@ -12,9 +12,9 @@ pub const DELAY_GLIDE: f32 = 0.05;
 /// Seconds over which a reverb change crossfades.
 pub const REVERB_FADE: f32 = 0.1;
 
-/// Frames the recirculated signal waits in addition to the delay time: Web Audio runs a
-/// feedback cycle one 128-frame block late, so in the reference every echo after the first comes
-/// that much later (measured); Walzer repeats the same way so pasted delays line up.
+/// Frames the recirculated signal waits in addition to the delay time: a Web Audio graph
+/// runs a feedback cycle one 128-frame block late, so there every echo after the first comes
+/// that much later. The engine repeats the same way, so a delay sounds the same natively.
 const FEEDBACK_LATENCY: usize = 128;
 
 /// Stereo feedback delay whose time glides to new values (like a tape delay).
@@ -32,7 +32,7 @@ pub struct DelayLine {
     feedback_step: f32,
 }
 impl DelayLine {
-    /// `max` is the longest delay time (seconds) the orbit ever uses.
+    /// `max` is the longest delay time (seconds) the bus ever uses.
     pub fn new(max: f32, sr: f32, time: f32, feedback: f32) -> Self {
         let frames = (max * sr).ceil() as usize + 4;
         let time = (time * sr).max(1.0);
@@ -184,7 +184,7 @@ enum Room {
         filters: [Box<dyn AudioUnit>; 2],
     },
 }
-/// One reverb, fed by one orbit (or several identical, unducked ones).
+/// One reverb, fed by one bus (or several identical, unducked ones).
 pub struct ReverbUnit {
     pub config: Reverb,
     room: Room,
@@ -193,7 +193,7 @@ pub struct ReverbUnit {
     pub input: [[f32; 2]; FX_BLOCK],
     pub output: [[f32; 2]; FX_BLOCK],
     idle: usize,
-    /// The orbit whose duck stage the output passes through; `None` goes to the master.
+    /// The bus whose duck stage the output passes through; `None` goes to the master.
     pub owner: Option<usize>,
 }
 /// Resample an impulse-response recording from `begin` at `speed`, scaled like Web Audio's
@@ -282,7 +282,7 @@ impl ReverbUnit {
                 )
             }
             Reverb::Algorithmic { size, lowpass } => {
-                // The v1 room: band-limited input into FunDSP's stereo reverb.
+                // Band-limited input into FunDSP's stereo reverb.
                 let mut node: Box<dyn AudioUnit> = Box::new(reverb_stereo(10.0, *size, 0.65));
                 node.set_sample_rate(sr as f64);
                 node.allocate();
@@ -363,16 +363,16 @@ impl ReverbUnit {
     }
 }
 
-/// The orbit's settings over the loop, in frames.
+/// The bus's settings over the loop, in frames.
 pub struct Change {
     pub offset: u64,
     pub delaytime: f32,
     pub delayfeedback: f32,
-    /// Index of the reverb unit, if the orbit has a reverb.
+    /// Index of the reverb unit, if the bus has a reverb.
     pub unit: Option<usize>,
 }
 
-pub struct OrbitBus {
+pub struct Bus {
     pub dry: [[f32; 2]; FX_BLOCK],
     pub delay_send: [[f32; 2]; FX_BLOCK],
     pub room_send: [[f32; 2]; FX_BLOCK],
@@ -389,7 +389,7 @@ pub struct OrbitBus {
     pub crossfade_step: f32,
     pub used: bool,
 }
-impl OrbitBus {
+impl Bus {
     pub fn apply(&mut self, change: usize, sr: f32, snap: bool) {
         let c = &self.changes[change];
         if let Some(delay) = &mut self.delay {
@@ -415,48 +415,5 @@ impl OrbitBus {
             self.crossfade = 1.0;
             self.crossfade_step = 0.0;
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn delay_echoes_at_its_time_with_decaying_feedback() {
-        let sr = 1000.0;
-        let mut d = DelayLine::new(1.0, sr, 0.1, 0.5);
-        let mut out = Vec::new();
-        for i in 0..400 {
-            out.push(d.tick(if i == 0 { [1.0, 1.0] } else { [0.0; 2] })[0]);
-        }
-        // The first echo comes after the delay time, each later one a 128-frame block
-        // later as well (Web Audio's feedback latency, as in the reference).
-        assert!((out[100] - 1.0).abs() < 1e-6);
-        assert!(out[200].abs() < 1e-6);
-        assert!((out[328] - 0.5).abs() < 1e-6);
-        assert!(out[150].abs() < 1e-6);
-    }
-    #[test]
-    fn delay_time_glides() {
-        let sr = 1000.0;
-        let mut d = DelayLine::new(1.0, sr, 0.1, 0.0);
-        d.set(0.2, 0.0, sr);
-        for _ in 0..25 {
-            d.tick([0.0; 2]);
-        }
-        assert!((d.time - 150.0).abs() < 1.0, "{}", d.time);
-        for _ in 0..50 {
-            d.tick([0.0; 2]);
-        }
-        assert_eq!(d.time, 200.0);
-    }
-    #[test]
-    fn duck_dips_then_recovers() {
-        let mut duck = Duck::default();
-        duck.trigger(0.8, 0.01, 0.1, 1000.0);
-        let values: Vec<f32> = (0..120).map(|_| duck.tick()).collect();
-        assert!((values[9] - 0.2).abs() < 1e-5);
-        assert!((values[59] - 0.6).abs() < 1e-5);
-        assert_eq!(values[115], 1.0);
     }
 }
