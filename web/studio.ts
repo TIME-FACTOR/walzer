@@ -1,4 +1,4 @@
-// [impl->req~ao-dec-1229~1]
+// [impl->req~ao-dec-1237~1]
 import type { SongView } from "../src/ui/view.ts";
 
 export function trackColor(view: SongView, index: number): string {
