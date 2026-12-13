@@ -58,7 +58,12 @@ const app = document.querySelector<HTMLDivElement>("#app")!;
 app.innerHTML = `
   <div class="shell">
   <header class="topbar a-head">
-    <a class="brand a-mark" href="${import.meta.env.BASE_URL}" aria-label="SoundScrypt, reload">SOUNDSCRYPT</a>
+    <a class="brand ao-lockup" href="${import.meta.env.BASE_URL}" aria-label="Agent One · SoundScrypt, reload">
+      <span class="ao-lockup-symbol" aria-hidden="true"></span>
+      <span class="ao-lockup-wordmark" aria-hidden="true"></span>
+      <span class="ao-lockup-rule" aria-hidden="true"></span>
+      <span class="a-mark" aria-hidden="true">SOUNDSCRYPT</span>
+    </a>
     <nav class="rooms" id="rooms" aria-label="Studio windows" hidden>
       <button type="button" data-room="daw">AGENT DAW</button>
       <button type="button" data-room="soundscrypt" aria-current="page">SoundScrypt</button>

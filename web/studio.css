@@ -218,3 +218,40 @@
     scroll-behavior: auto !important;
   }
 }
+
+/* [impl->req~ao-dec-1237~1] Agent One lockup: the official symbol and wordmark, then the tool, the same
+   anatomy as Agent Rack and Bandmate. currentColor keeps it white on dark and black on light. */
+.ao-lockup {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--a-ink);
+  flex: none;
+}
+.ao-lockup-symbol,
+.ao-lockup-wordmark {
+  display: block;
+  background: currentColor;
+}
+.ao-lockup-symbol {
+  width: 26px;
+  height: 26px;
+  -webkit-mask: url(./brand/agent-one-symbol.svg) center / contain no-repeat;
+  mask: url(./brand/agent-one-symbol.svg) center / contain no-repeat;
+}
+.ao-lockup-wordmark {
+  width: 94px;
+  height: 11px;
+  -webkit-mask: url(./brand/agent-one-wordmark.svg) center / contain no-repeat;
+  mask: url(./brand/agent-one-wordmark.svg) center / contain no-repeat;
+}
+.ao-lockup-rule {
+  width: 1px;
+  height: 18px;
+  background: currentColor;
+  opacity: 0.28;
+}
+.ao-lockup .a-mark {
+  font-size: 13px;
+  letter-spacing: 0.16em;
+}
