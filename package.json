@@ -50,6 +50,7 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "vite build",
+    "build:agent-daw": "VITE_WALZER_AUDIO=local WALZER_BASE=/soundscrypt/ vite build",
     "build:lib": "node scripts/build-lib.mjs",
     "prepare": "node scripts/build-parser.mjs",
     "prepack": "npm run build:lib",
