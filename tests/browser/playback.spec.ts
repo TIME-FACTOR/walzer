@@ -1,6 +1,16 @@
 import { test, expect } from "@playwright/test";
 import { readFile } from "node:fs/promises";
-import { meterAudio, open, peak, playing, write } from "./helpers.ts";
+import {
+  code,
+  meterAudio,
+  open,
+  peak,
+  playing,
+  ready,
+  songOf,
+  timelinePixels,
+  write,
+} from "./helpers.ts";
 
 test.beforeEach(({ page }) => meterAudio(page));
 
@@ -9,11 +19,10 @@ test("plays, stops and exports one loop plus its tail as WAV, and the score as J
 }) => {
   const errors: string[] = [];
   await open(page, errors);
-  // One cycle per second: a 1 s loop of four notes with a long release.
+  // One bar per second: a 1 s loop of four notes with a long release.
   await write(
     page,
-    `setcps(1)
-keys: note("c4 e4 g4 c5").s("triangle").release(0.5)`,
+    songOf(`keys: note("c4 e4 g4 c5").sound("triangle").release(0.5)`),
   );
   await expect(page.locator("#duration")).toHaveText("0:01");
   await playing(page);
@@ -61,16 +70,24 @@ keys: note("c4 e4 g4 c5").s("triangle").release(0.5)`,
   expect(errors).toEqual([]);
 });
 
-test("intensity changes the actual audio amplitude", async ({ page }) => {
+test("intensity changes the actual audio amplitude and the timeline", async ({
+  page,
+}) => {
   await open(page);
   await write(
     page,
-    `song({ bpm: 120, bars: 4 })
-lead: note("c4").slow(4).s("sine").sustain(0.7).intensity(0.5)`,
+    songOf(
+      `0.5: { lead: note("c4").slow(4).sound("sine").sustain(0.7) }`,
+      "bpm: 120, bars: 4",
+    ),
   );
-  // The slider marks where the layer comes in.
+  // The slider marks where the layer comes in; below it the timeline draws the layer
+  // faded out.
   await expect(page.locator("#intensity-marks > *")).toHaveCount(1);
+  await ready(page);
+  const shown = await timelinePixels(page);
   await page.locator("#intensity").fill("0");
+  await expect.poll(() => timelinePixels(page)).not.toBe(shown);
   await page.locator("#play").click();
   await expect(page.locator("#status")).toContainText("Playing");
   await expect.poll(() => peak(page)).toBeLessThan(0.0001);
@@ -81,20 +98,131 @@ lead: note("c4").slow(4).s("sine").sustain(0.7).intensity(0.5)`,
   await page.locator("#stop").click();
 });
 
+test("per-track mute and solo silence tracks live without rewriting the code", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  await open(page, errors);
+  const song = songOf(
+    `low: note("a3").sound("sine").sustain(1).gain(0.5), high: note("a6").sound("sine").sustain(1).gain(0.5)`,
+    "bpm: 120, bars: 1",
+  );
+  await write(page, song);
+  await ready(page);
+
+  /** Hann-windowed DFT magnitude (dB) at `hz` from the live output PCM. */
+  const toneDb = (hz: number) =>
+    page.evaluate((freq) => {
+      const meters = (window as typeof window & { meters: AnalyserNode[] })
+        .meters;
+      let best = -Infinity;
+      for (const m of meters) {
+        if (m.context.state !== "running") continue;
+        const data = new Float32Array(m.fftSize);
+        m.getFloatTimeDomainData(data);
+        const n = data.length,
+          step = (2 * Math.PI * freq) / m.context.sampleRate;
+        let re = 0,
+          im = 0;
+        for (let i = 0; i < n; i++) {
+          const w = 0.5 * (1 - Math.cos((2 * Math.PI * i) / (n - 1)));
+          const s = data[i]! * w;
+          re += s * Math.cos(step * i);
+          im -= s * Math.sin(step * i);
+        }
+        const db = 20 * Math.log10((4 * Math.hypot(re, im)) / n + 1e-12);
+        if (db > best) best = db;
+      }
+      return best;
+    }, hz);
+
+  const lowMute = page.getByRole("button", { name: "Mute low" });
+  const highMute = page.getByRole("button", { name: "Mute high" });
+  const lowSolo = page.getByRole("button", { name: "Solo low" });
+  const highSolo = page.getByRole("button", { name: "Solo high" });
+  const lowLane = page.locator(".lane-label").nth(0);
+  const highLane = page.locator(".lane-label").nth(1);
+
+  await playing(page);
+  await expect.poll(() => toneDb(220), { timeout: 5000 }).toBeGreaterThan(-35);
+  await expect.poll(() => toneDb(1760), { timeout: 5000 }).toBeGreaterThan(-35);
+
+  // Mute low: silences 220 Hz, keeps 1760 Hz, dims the timeline, leaves code untouched.
+  const beforePixels = await timelinePixels(page);
+  await lowMute.click();
+  await expect(lowMute).toHaveAttribute("aria-pressed", "true");
+  await expect(lowLane).toHaveClass(/is-silenced/);
+  await expect.poll(() => timelinePixels(page)).not.toBe(beforePixels);
+  await expect.poll(() => toneDb(220), { timeout: 5000 }).toBeLessThan(-60);
+  await expect.poll(() => toneDb(1760), { timeout: 5000 }).toBeGreaterThan(-35);
+  expect(await code(page)).toBe(song);
+
+  // Muting both tracks produces complete silence.
+  await highMute.click();
+  await expect.poll(() => peak(page), { timeout: 5000 }).toBeLessThan(0.0001);
+  await highMute.click();
+  await expect.poll(() => toneDb(1760), { timeout: 5000 }).toBeGreaterThan(-35);
+
+  // Solo low while muted: solo overrides mute so only 220 Hz plays.
+  await lowSolo.click();
+  await expect(lowSolo).toHaveAttribute("aria-pressed", "true");
+  await expect(lowLane).not.toHaveClass(/is-silenced/);
+  await expect(highLane).toHaveClass(/is-silenced/);
+  await expect.poll(() => toneDb(220), { timeout: 5000 }).toBeGreaterThan(-35);
+  await expect.poll(() => toneDb(1760), { timeout: 5000 }).toBeLessThan(-60);
+
+  // Clicking solo on low again restores the previous mix (low stays muted, high plays).
+  await lowSolo.click();
+  await expect(lowSolo).toHaveAttribute("aria-pressed", "false");
+  await expect(lowMute).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => toneDb(220), { timeout: 5000 }).toBeLessThan(-60);
+  await expect.poll(() => toneDb(1760), { timeout: 5000 }).toBeGreaterThan(-35);
+
+  // Unmute low, then solo high and verify a live code edit preserves solo across hand-over.
+  await lowMute.click();
+  await expect.poll(() => toneDb(220), { timeout: 5000 }).toBeGreaterThan(-35);
+  await highSolo.click();
+  await expect.poll(() => toneDb(220), { timeout: 5000 }).toBeLessThan(-60);
+  await expect.poll(() => toneDb(1760), { timeout: 5000 }).toBeGreaterThan(-35);
+
+  await write(
+    page,
+    songOf(
+      `low: note("a3").sound("sine").sustain(1).gain(0.6), high: note("a6").sound("sine").sustain(1).gain(0.5)`,
+      "bpm: 120, bars: 1",
+    ),
+  );
+  await expect(page.locator("#compile-state")).toHaveText(/live from bar/, {
+    timeout: 5000,
+  });
+  await expect.poll(() => toneDb(220), { timeout: 3000 }).toBeLessThan(-60);
+  await expect.poll(() => toneDb(1760), { timeout: 3000 }).toBeGreaterThan(-35);
+
+  // Clicking solo on high again restores both tracks.
+  await highSolo.click();
+  await expect.poll(() => toneDb(220), { timeout: 5000 }).toBeGreaterThan(-35);
+  await expect.poll(() => toneDb(1760), { timeout: 5000 }).toBeGreaterThan(-35);
+
+  await page.locator("#stop").click();
+  expect(errors).toEqual([]);
+});
+
 test("errors name their line; warnings show in the status line", async ({
   page,
 }) => {
   const errors: string[] = [];
   await open(page, errors);
-  await page.locator("#editor").fill(`setcps(1)\nlead: note("[c4 e4")`);
+  const broken = (part: string) =>
+    `// A song.\nconst lead = ${part};\nexport default song({ bars: 1 }, { lead });`;
+  await page.locator("#editor").fill(broken(`note("[c4 e4")`));
   await expect(page.locator("#editor-error")).toContainText("Line 2");
   await page.locator("#play").click();
   await expect(page.locator("#status")).toContainText("Line 2");
   await expect(page.locator("#play")).toHaveAttribute("data-state", "idle");
-  await page.locator("#editor").fill(`setcps(1)\nlead: note("c4").foo(3)`);
+  await page.locator("#editor").fill(broken(`note("c4").foo(3)`));
   await expect(page.locator("#editor-error")).toContainText("Line 2");
   // Unknown sounds compile with a warning and play as a sine.
-  await write(page, `setcps(1)\nlead: s("nosuchsound*2")`);
+  await write(page, songOf(`lead: sound("nosuchsound*2")`));
   await expect(page.locator("#status")).toContainText(
     'Unknown sound "nosuchsound"',
   );
@@ -104,35 +232,4 @@ test("errors name their line; warnings show in the status line", async ({
   );
   await page.locator("#stop").click();
   expect(errors).toEqual([]);
-});
-
-test("playback lights the mini-notation that sounds", async ({ page }) => {
-  await open(page);
-  await write(page, `setcps(0.5)\ndrums: s("bd hh sd hh")`);
-  await playing(page);
-  const seen = new Set<string>();
-  for (let i = 0; i < 30; i++) {
-    // A span caught while the editor redraws can be empty; it shows nothing.
-    for (const text of await page.locator(".cm-live-note").allTextContents())
-      if (text) seen.add(text);
-    await page.waitForTimeout(80);
-  }
-  expect([...seen].sort()).toEqual(["bd", "hh", "sd"]);
-  await page.locator("#stop").click();
-  await expect(page.locator(".cm-live-note")).toHaveCount(0);
-});
-
-test("mobile layout has no horizontal overflow", async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  await open(page);
-  await write(page, `setcps(1)\n$: s("bd sd")`);
-  expect(
-    await page.evaluate(
-      () => document.documentElement.scrollWidth <= innerWidth,
-    ),
-  ).toBe(true);
-  await page.screenshot({
-    path: "artifacts/browser/mobile.png",
-    fullPage: true,
-  });
 });

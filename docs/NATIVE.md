@@ -7,7 +7,7 @@ A packed JSON spells every sample float out as text (~8× WAV size) and is cappe
 ## Rust host
 
 ```rust
-use music_engine::Engine;
+use walzer::Engine;
 
 // Main/loading thread. Match the game mixer's actual sample rate.
 let mut music = Engine::from_json(&score_json, 48_000.0)?;
@@ -21,7 +21,7 @@ music.process(&mut output);
 - **Real-time safety:** `Engine::process` writes stereo f32 audio, opens no audio device, and allocates no memory after load (verified by an allocator-counting test). Keep each engine on one audio thread; deliver `set_intensity(0.0..=1.0)` and `set_track_trim(index, 0.0..=4.0)` via your host's command queue between render blocks (gains smooth over ~20 ms). Never load, lock or drop an engine inside the audio callback.
 - **Looping and transport:** A looping score wraps seamlessly across passes with notes, delays and reverb tails carried over (`length_frames()` is `u64::MAX` until `finish_after(loops, tail)` requests a final pass and ring-out tail). Timeline frames increase monotonically across passes; `position()` reports the frame within the current loop and `loop_count()` the completed passes.
 - **Jumping:** `Engine::jump(frame)` moves to any timeline frame without allocating, picking up notes already held there with a 5 ms fade-in. Because `jump` stops prior voices abruptly and clears delay/reverb buffers, either crossfade from a second engine or pre-warm one off the audio thread (jump a few seconds before the target, `process` to the target, call `cut(target)` and `fade_voices()`, then mix its tail with the main engine).
-- **Live replacement:** Build the new engine with `Engine::from_json_sharing(json, rate, &running)` to share already-loaded samples and copy identical convolution rooms. At the handover boundary (a cycle boundary, `1 / cps`), call `running.cut(boundary)` and `replacement.seek(frame, boundary)`. Sum both engines until `running.active_voices()` reaches zero and its effect tail decays, then drop `running`. In-place single-engine transitions remain future work.
+- **Live replacement:** Build the new engine with `Engine::from_json_sharing(json, rate, &running)` to share already-loaded samples and copy identical convolution rooms. At the handover boundary (a bar line; a bar lasts `60 · beatsPerBar / bpm` seconds), call `running.cut(boundary)` and `replacement.seek(frame, boundary)`. Sum both engines until `running.active_voices()` reaches zero and its effect tail decays, then drop `running`. In-place single-engine transitions remain future work.
 - **Sample rates:** Output rates from 1,000 to 96,000 Hz are accepted (the browser timeline uses 2,000 Hz for coarse previews; hosts should use the audio device's rate, and WAV export defaults to 48,000 Hz). Minimum sample-asset rate is 8,000 Hz.
 
 ## Command-line rendering
@@ -35,10 +35,10 @@ npm run native:build
 
 ## C, C++ and game engines
 
-`npm run native:build` produces `target/release/libmusic_engine.so` on Linux (`.dylib` on macOS, `.dll` on Windows; only Linux has been built and tested so far). Use [native/music_engine.h](../native/music_engine.h) and the minimal C host in [native/examples/host.c](../native/examples/host.c):
+`npm run native:build` produces `target/release/libwalzer.so` on Linux (`.dylib` on macOS, `.dll` on Windows; only Linux has been built and tested so far). Use [native/music_engine.h](../native/music_engine.h) and the minimal C host in [native/examples/host.c](../native/examples/host.c):
 
 ```sh
-cc native/examples/host.c -Ltarget/release -lmusic_engine \
+cc native/examples/host.c -Ltarget/release -lwalzer \
   -Wl,-rpath,"$PWD/target/release" -o artifacts/music-host
 ./artifacts/music-host artifacts/melange-fable.json
 ```
@@ -53,13 +53,13 @@ cc native/examples/host.c -Ltarget/release -lmusic_engine \
 ## Optional Firewheel adapter
 
 ```toml
-music-engine = { path = "path/to/walzer/native", features = ["firewheel"] }
+walzer = { version = "0.1", features = ["firewheel"] }
 ```
 
 Uses Firewheel 0.14 (with device and codec default features disabled) and exposes a zero-input, stereo-output `MusicNode`:
 
 ```rust
-use music_engine::firewheel_node::{MusicNode, MusicConfig};
+use walzer::firewheel_node::{MusicNode, MusicConfig};
 use firewheel::diff::Diff;
 
 let old = MusicNode { intensity: 0.3 };

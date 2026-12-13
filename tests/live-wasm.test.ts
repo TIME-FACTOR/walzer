@@ -4,11 +4,13 @@ import {
   loadWasmScore,
   type EngineExports,
 } from "../src/backends/wasm-runtime.ts";
-import { engineModule, prepared } from "./helpers-v2.ts";
+import { engineModule, prepared, songCode } from "./helpers-v2.ts";
 
 const module = await engineModule();
-const code = `setcps(0.5)
-lead: note("c4 e4 g4 <b4 d5>").s("triangle").sustain(0.5).gain(0.3).delay(0.2).delaytime(0.25)`;
+const code = songCode(
+  `lead: note("c4 e4 g4 <b4 d5>").sound("triangle").sustain(0.5).gain(0.3).delay(0.2, 0.25)`,
+  "bars: 2",
+);
 
 async function engine() {
   const { exports } = await WebAssembly.instantiate(module, {});
@@ -28,11 +30,11 @@ const render = (
   }
 };
 
-// The browser worklet's live hand-over at a cycle boundary, through the checked-in build.
-test("WASM live hand-over at a cycle matches one continuous render across the wrap", async () => {
+// The browser worklet's live hand-over at a bar line, through the checked-in build.
+test("WASM live hand-over at a bar line matches one continuous render across the wrap", async () => {
   const e = await engine();
   const { score, samples } = await prepared(code);
-  assert.equal(score.cycles, 2);
+  assert.equal(score.bars, 2);
   const json = new TextEncoder().encode(JSON.stringify(score));
   const sr = 16000,
     block = 128;
@@ -43,7 +45,7 @@ test("WASM live hand-over at a cycle matches one continuous render across the wr
 
   const mixed = new Float32Array(frames * 2 + block * 2);
   const old = loadWasmScore(e, json, samples, sr);
-  const boundary = 3 * 2 * sr; // cycle 3 (the second cycle of the second pass)
+  const boundary = 3 * 2 * sr; // bar 3 (the second bar of the second pass)
   const head = Math.floor(boundary / block) * block;
   render(e, old, head, mixed);
   const live = loadWasmScore(e, json, {}, sr, old);

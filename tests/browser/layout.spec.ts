@@ -1,11 +1,11 @@
 import { test, expect } from "@playwright/test";
-import { open, write } from "./helpers.ts";
+import { open, songOf, write } from "./helpers.ts";
 
-test("code on the left, transport and screen over the tracks beside it", async ({
+test("code on the left, transport and screen over the tracks beside it; no overflow on a phone", async ({
   page,
 }) => {
   await open(page);
-  await write(page, `setcps(1)\n$: s("bd sd")`);
+  await write(page, songOf(`drums: sound("bd sd")`));
   const box = async (selector: string) =>
     (await page.locator(selector).boundingBox())!;
   const editor = await box(".editor-pane"),
@@ -51,13 +51,21 @@ test("code on the left, transport and screen over the tracks beside it", async (
   expect(tracks2.x).toBeGreaterThanOrEqual(editor2.x + editor2.width);
   expect(deck2.y).toBeGreaterThanOrEqual(editor2.y + editor2.height);
   expect(screen2.x).toBeGreaterThanOrEqual(deck2.x + deck2.width);
+
+  // A phone-sized window has no horizontal overflow.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect
+    .poll(() =>
+      page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+    )
+    .toBe(true);
 });
 
 test("compositions open in a modal from the top bar or with O", async ({
   page,
 }) => {
   await open(page);
-  await write(page, `setcps(1)\n$: s("bd sd")`);
+  await write(page, songOf(`drums: sound("bd sd")`));
   const library = page.locator("#library");
   // Each song is listed once, with a button per model that wrote a version of it;
   // Kanal comes first, and its first version is open.
@@ -85,15 +93,14 @@ test("compositions open in a modal from the top bar or with O", async ({
   await expect(songs.first().getByText("Neon")).toBeFocused();
   await page.keyboard.press("ArrowDown");
   await expect(songs.nth(1).getByText("Neon")).toBeFocused();
-  // The syntax reference covers the language, and says what pasted code may expect.
+  // The syntax reference covers the language.
   await expect(page.locator(".reference-body h3")).toHaveText([
-    "Tracks are labels",
-    "Mini-notation",
-    "Controls",
+    "A song",
+    "Notation",
+    "Sound",
     "Harmony",
+    "Arrangement",
     "Sounds",
-    "Song",
-    "Pasted code",
   ]);
   await page.keyboard.press("Escape");
   await expect(library).toBeHidden();

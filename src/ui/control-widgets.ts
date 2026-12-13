@@ -1,13 +1,12 @@
 // The hover help of a sound control as a small instrument: a drawing of what the control
 // does (./control-graphs.ts) and sliders, handles and choices that rewrite its value in the
 // code (./control-params.ts). The edit goes through the editor like typing, so it plays
-// the way any edit does (at the next cycle while the song runs) and can be undone.
+// the way any edit does (at the next bar while the song runs) and can be undone.
 
 import { isolateHistory } from "@codemirror/commands";
 import { syntaxTree } from "@codemirror/language";
 import type { EditorView, ViewUpdate } from "@codemirror/view";
 import type { SyntaxNode } from "@lezer/common";
-import { DISTORTION_TYPES } from "../pattern/controls.ts";
 import { argNodes } from "./chain.ts";
 import {
   W,
@@ -37,6 +36,7 @@ import {
   controlCall,
   controlKeys,
   formatNumber,
+  methodFor,
   readParam,
   writeParam,
   type Reading,
@@ -85,8 +85,8 @@ interface Values {
   sweep(key: string): [number, number] | undefined;
   word(key: string): string;
   has(key: string): boolean;
-  /** Seconds per cycle of the playing song (2 while stopped). */
-  cycle: number;
+  /** Seconds per bar of the playing song (2 while stopped). */
+  bar: number;
 }
 interface Widget {
   knobs: Knob[];
@@ -193,9 +193,9 @@ const FILTERS: Record<
   FilterKind,
   { hz: string; q: string; insert: [string, string] }
 > = {
-  lp: { hz: "cutoff", q: "resonance", insert: ["lpf", "lpq"] },
-  hp: { hz: "hcutoff", q: "hresonance", insert: ["hpf", "hpq"] },
-  bp: { hz: "bandf", q: "bandq", insert: ["bpf", "bpq"] },
+  lp: { hz: "lpf", q: "lpq", insert: ["lpf", "lpq"] },
+  hp: { hz: "hpf", q: "hpq", insert: ["hpf", "hpq"] },
+  bp: { hz: "bpf", q: "bpq", insert: ["bpf", "bpq"] },
 };
 function filter(focus: FilterKind): Widget {
   const own = FILTERS[focus];
@@ -254,8 +254,19 @@ function filter(focus: FilterKind): Widget {
 }
 
 const AMOUNT: Scale = { min: 0, max: 10, curve: "power", decimals: 2 };
-/** `type` is set by the method itself for the shorthands (`.soft("2:.5")`). */
-function distortion(type?: string): Widget {
+/** The curves of `.distort(amount, level, curve)`, as the engine names them. */
+const DISTORTION_CURVES = [
+  "scurve",
+  "soft",
+  "hard",
+  "cubic",
+  "diode",
+  "asym",
+  "fold",
+  "sinefold",
+  "chebyshev",
+];
+function distortion(): Widget {
   return {
     knobs: [
       { key: "distort", label: "Amount", scale: AMOUNT, fallback: 0 },
@@ -267,20 +278,16 @@ function distortion(type?: string): Widget {
         optional: true,
       },
     ],
-    choices: type
-      ? []
-      : [
-          {
-            key: "distorttype",
-            label: "Curve",
-            options: ["scurve", ...DISTORTION_TYPES],
-            fallback: "scurve",
-          },
-        ],
+    choices: [
+      {
+        key: "distorttype",
+        label: "Curve",
+        options: DISTORTION_CURVES,
+        fallback: "scurve",
+      },
+    ],
     picture: (v) =>
-      shaperPicture((x) =>
-        distort(type ?? v.word("distorttype"), v.num("distort"), x),
-      ),
+      shaperPicture((x) => distort(v.word("distorttype"), v.num("distort"), x)),
   };
 }
 
@@ -309,7 +316,7 @@ const ECHO: Widget = {
         min: 0,
         max: 1,
         decimals: 3,
-        show: (v) => `${trim(v, 3)} cycle`,
+        show: (v) => `${trim(v, 3)} bar`,
       },
       fallback: 0,
       optional: true,
@@ -319,7 +326,7 @@ const ECHO: Widget = {
   picture: (v, lock) =>
     echoPicture(
       v.num("delay"),
-      v.has("delaysync") ? v.num("delaysync") * v.cycle : v.num("delaytime"),
+      v.has("delaysync") ? v.num("delaysync") * v.bar : v.num("delaytime"),
       v.num("delayfeedback"),
       lock,
     ),
@@ -338,7 +345,6 @@ const SPACE: Widget = {
         show: (v) => `≈ ${seconds(v)}`,
       },
       fallback: 2,
-      insert: "size",
     },
     {
       key: "roomfade",
@@ -389,9 +395,9 @@ const level = (key: string, scale: Scale, fallback: number): Widget => ({
   knobs: [{ key, label: "Level", scale, fallback }],
 });
 
-/** The widget each control opens, by canonical name; `name` is the method as written. */
-const WIDGETS: Record<string, (name: string) => Widget> = {};
-const register = (keys: string[], widget: (name: string) => Widget) => {
+/** The widget each score parameter opens. */
+const WIDGETS: Record<string, () => Widget> = {};
+const register = (keys: string[], widget: () => Widget) => {
   for (const key of keys) WIDGETS[key] = widget;
 };
 const family = (prefix: string, depth?: string) => [
@@ -426,14 +432,10 @@ register(family("p", "penv"), () =>
 register(family("fm"), () =>
   envelope("fm", [0, 0, 1, 0], { curved: (v) => v.word("fmenv") !== "lin" }),
 );
-register(["cutoff", "resonance", "ftype"], () => filter("lp"));
-register(["hcutoff", "hresonance"], () => filter("hp"));
-register(["bandf", "bandq"], () => filter("bp"));
-register(["distort", "distortvol", "distorttype"], (name) =>
-  distortion(
-    (DISTORTION_TYPES as readonly string[]).includes(name) ? name : undefined,
-  ),
-);
+register(["lpf", "lpq", "ftype"], () => filter("lp"));
+register(["hpf", "hpq"], () => filter("hp"));
+register(["bpf", "bpq"], () => filter("bp"));
+register(["distort", "distortvol", "distorttype"], distortion);
 register(["shape"], () => ({
   knobs: [
     {
@@ -558,11 +560,17 @@ register(["velocity"], () => level("velocity", { ...LEVEL, max: 1 }, 1));
 
 const DUCK: Widget = {
   knobs: [
-    { key: "duck#0", label: "Amount", scale: UNIT, fallback: 0.4 },
+    // The ranges .duck() accepts.
+    {
+      key: "duck#0",
+      label: "Amount",
+      scale: { min: 0, max: 0.9, decimals: 2 },
+      fallback: 0.4,
+    },
     {
       key: "duck#1",
       label: "Release",
-      scale: { ...TIME, max: 1 },
+      scale: { ...TIME, min: 0.02, max: 1.5 },
       fallback: 0.18,
     },
   ],
@@ -572,17 +580,10 @@ const DUCK: Widget = {
 /* ---------- Any other numeric control: one slider ---------- */
 
 const helpOf = new Map(CONTROL_HELP.map((c) => [c.name, c]));
-/** Controls whose number is a choice or an address, not an amount. */
-const NOT_AMOUNTS = new Set([
-  "orbit",
-  "bus",
-  "cut",
-  "n",
-  "channel",
-  "duckorbit",
-]);
+/** Parameters whose number is a choice or an address, not an amount. */
+const NOT_AMOUNTS = new Set(["bus", "cut", "variant"]);
 const ADAPTIVE =
-  /^(cycles|ratio|factor|voices|number|≥ 0|≥ 1|≥ −4|dB|depth|offset|semitones|octaves|±|steps|meters|radians)$/;
+  /^(bars|ratio|factor|voices|number|≥ 0|≥ 1|≥ −4|dB|depth|offset|semitones|octaves|±|steps|meters|radians)$/;
 /** The next of 1, 2, 5, 10, 20, … at or above x. */
 function nice(x: number) {
   const power = 10 ** Math.floor(Math.log10(x));
@@ -608,7 +609,7 @@ export function scaleFor(spec: string, value: number): Scale | undefined {
   };
 }
 function generic(key: string, reading: Reading): Widget | undefined {
-  const help = helpOf.get(key);
+  const help = helpOf.get(methodFor(key));
   if (!help || NOT_AMOUNTS.has(key)) return;
   if (reading.kind !== "number" && reading.kind !== "range") return;
   const value = reading.kind === "number" ? reading.value : reading.hi.value;
@@ -616,19 +617,11 @@ function generic(key: string, reading: Reading): Widget | undefined {
   return scale && { knobs: [{ key, label: key, scale, fallback: value }] };
 }
 
-/** Walzer's `.duck(amount, release)`; the reference's `.duck(orbit)` takes an orbit number. */
-function isWalzerDuck(view: EditorView, call: SyntaxNode) {
-  const args = argNodes(call.getChild("ArgList"));
-  if (args.length !== 1) return true;
-  const reading = readParam(view.state, call, "duck#0");
-  return reading.kind === "number" && reading.value > 0 && reading.value < 1;
-}
-
 function widgetFor(view: EditorView, name: string, call: SyntaxNode) {
-  if (name === "duck") return isWalzerDuck(view, call) ? DUCK : undefined;
+  if (name === "duck") return DUCK;
   const key = controlKeys(name)?.[0];
   if (!key) return;
-  return WIDGETS[key]?.(name) ?? generic(key, readParam(view.state, call, key));
+  return WIDGETS[key]?.() ?? generic(key, readParam(view.state, call, key));
 }
 
 /* ---------- The widget in the tooltip ---------- */
@@ -659,7 +652,7 @@ const el = <K extends keyof HTMLElementTagNameMap>(
 
 export interface ControlWidget {
   dom: HTMLElement;
-  /** Whether the value under the pointer is one the widget edits (not a pattern). */
+  /** Whether the value under the pointer is one the widget edits (not notation). */
   plain: boolean;
   update(update: ViewUpdate): void;
 }
@@ -694,12 +687,12 @@ function callSite(view: EditorView, name: string, call: SyntaxNode): Site {
 
 /**
  * The widget for the control that `node` names or is a value of, if it has one.
- * `cycle` gives the seconds per cycle of the playing song.
+ * `bar` gives the seconds per bar of the playing song.
  */
 export function controlWidget(
   view: EditorView,
   node: SyntaxNode,
-  cycle: () => number | undefined,
+  bar: () => number | undefined,
 ): ControlWidget | undefined {
   const found = controlCall(view.state, node);
   if (!found) return;
@@ -709,7 +702,7 @@ export function controlWidget(
     view,
     widget,
     callSite(view, found.name, found.call),
-    cycle,
+    bar,
   );
   const kind = mounted.kind(controlKeys(found.name)?.[0] ?? "duck#0");
   // A lone slider has nothing to offer for a value it cannot write.
@@ -728,7 +721,7 @@ const OSCILLATORS = [
 const NOISES = ["white", "pink", "brown"];
 
 /**
- * The widget for a synth sound in a pattern string (`s("<sawtooth pulse>")`): its wave,
+ * The widget for a synth sound in a notation string (`sound("<sawtooth pulse>")`): its wave,
  * a choice of the waves it could be instead, and the controls that shape that wave.
  * `waveOf` names the engine's wave behind a sound name; `pos` is where the pointer is.
  */
@@ -737,7 +730,7 @@ export function soundWidget(
   node: SyntaxNode,
   pos: number,
   waveOf: (name: string) => { wave: string; preset: boolean } | undefined,
-  cycle: () => number | undefined,
+  bar: () => number | undefined,
 ): ControlWidget | undefined {
   // The sound is kept track of by where its name starts in the string.
   let at = -1;
@@ -840,10 +833,10 @@ export function soundWidget(
         noise: v.num("noise"),
       }),
   };
-  // The controls are those of the s("…") call the string is written in, if it is in one.
+  // The controls are those of the sound("…") call the string is written in, if it is in one.
   const found = controlCall(view.state, node);
   const chain =
-    found && controlKeys(found.name)?.[0] === "s"
+    found && controlKeys(found.name)?.[0] === "sound"
       ? callSite(view, found.name, found.call)
       : undefined;
   const mounted = mount(
@@ -857,7 +850,7 @@ export function soundWidget(
       },
       lost: () => !token(at),
     },
-    cycle,
+    bar,
   );
   return { dom: mounted.dom, plain: false, update: mounted.update };
 }
@@ -867,7 +860,7 @@ function mount(
   view: EditorView,
   widget: Widget,
   site: Site,
-  cycle: () => number | undefined,
+  bar: () => number | undefined,
 ) {
   const find = site.find;
   const dom = el("div", "cw");
@@ -954,7 +947,7 @@ function mount(
         : (choiceOf.get(key)?.fallback ?? "");
     },
     has,
-    cycle: 2,
+    bar: 2,
   };
 
   /** One slider row; `at` picks an end of a swept value. */
@@ -1181,7 +1174,7 @@ function mount(
         ];
       }),
     );
-    values.cycle = cycle() ?? 2;
+    values.bar = bar() ?? 2;
     const next =
       keys.map((key) => readings.get(key)!.kind).join() +
       widget.knobs.map((k) => ((k.show?.(values) ?? true) ? 1 : 0)).join("") +
@@ -1197,7 +1190,7 @@ function mount(
 
   return {
     dom,
-    /** How the code sets `key` now: a number, a pattern, not at all, … */
+    /** How the code sets `key` now: a number, notation, not at all, … */
     kind: (key: string) => readings.get(key)?.kind,
     update(update: ViewUpdate) {
       if (!update.docChanged) return;

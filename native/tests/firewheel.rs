@@ -4,7 +4,7 @@ use audioadapter_buffers::direct::InterleavedSlice;
 use firewheel::{
     backend::BackendProcessInfo, diff::Diff, node::StreamStatus, ActivateInfo, FirewheelContext,
 };
-use music_engine::firewheel_node::{MusicConfig, MusicNode};
+use walzer::firewheel_node::{MusicConfig, MusicNode};
 use std::{num::NonZeroU32, time::Duration};
 
 #[test]
@@ -25,7 +25,7 @@ fn graph_renders_the_music_node_and_delivers_intensity_changes() {
         .add_node(
             quiet,
             Some(MusicConfig {
-                program: common::program().into(),
+                score: common::score().into(),
                 ..Default::default()
             }),
         )

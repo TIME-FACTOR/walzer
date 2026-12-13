@@ -266,7 +266,7 @@ pub struct Voice {
     pub active: bool,
     pub event: u32,
     pub track: u16,
-    pub orbit: u16,
+    pub bus: u16,
     pub onset: u64,
     pub cut: Option<i64>,
     /// Frame at which the gate closes (`u64::MAX`: plays to its natural end).
@@ -407,7 +407,7 @@ impl Voice {
             active: false,
             event: 0,
             track: 0,
-            orbit: 0,
+            bus: 0,
             onset: 0,
             cut: None,
             gate_end: u64::MAX,
@@ -533,7 +533,7 @@ impl Voice {
             _ => (false, false),
         };
         let drum = matches!(e.src, Source::Wave(w) if w.is_drum());
-        // The reference's synths sustain at 0.6 unless the event shapes its envelope itself.
+        // Synths sustain at 0.6 unless the event shapes its envelope itself.
         let synth = matches!(e.src, Source::Wave(w) if w.level(false) < 1.0);
         let shaped = [C::Attack, C::Decay, C::Sustain, C::Release]
             .into_iter()
@@ -708,7 +708,7 @@ impl Voice {
         self.fade_start = u64::MAX;
         self.event = index as u32;
         self.track = e.track;
-        self.orbit = e.orbit;
+        self.bus = e.bus;
         self.onset = onset;
         self.cut = e.cut;
         self.seed = hash(score.seed, index as u32 + 1);
@@ -958,8 +958,8 @@ impl Voice {
             })
         };
         // A low-pass or band-pass at 0 Hz lets nothing through (Web Audio's biquads output
-        // silence there; the reference's `bpf(0)` is silent).
-        if [C::Cutoff, C::Bandf]
+        // silence there too).
+        if [C::Lpf, C::Bpf]
             .into_iter()
             .any(|c| p.is_set(c) && p.get(c) <= 0.0)
         {
@@ -969,8 +969,8 @@ impl Voice {
         self.filters = [
             filter(
                 0,
-                C::Cutoff,
-                C::Resonance,
+                C::Lpf,
+                C::Lpq,
                 [
                     C::Lpenv,
                     C::Lpattack,
@@ -990,8 +990,8 @@ impl Voice {
             ),
             filter(
                 1,
-                C::Hcutoff,
-                C::Hresonance,
+                C::Hpf,
+                C::Hpq,
                 [
                     C::Hpenv,
                     C::Hpattack,
@@ -1011,8 +1011,8 @@ impl Voice {
             ),
             filter(
                 2,
-                C::Bandf,
-                C::Bandq,
+                C::Bpf,
+                C::Bpq,
                 [
                     C::Bpenv,
                     C::Bpattack,
@@ -1904,7 +1904,7 @@ impl Voice {
         }
     }
 
-    /// The effects the reference's docs do not place: SuperDirt's distortions, octaver, ring
+    /// The effects with no fixed place in the chain: SuperDirt's distortions, octaver, ring
     /// modulation, frequency shift, comb, chorus, rotary speaker and transient shaper.
     fn superdirt(
         &mut self,

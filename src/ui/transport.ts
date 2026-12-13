@@ -41,6 +41,13 @@ class Reel {
     this.hub = svg("g", { class: "reel-hub" });
     this.hub.append(
       this.spoke,
+      ...[0, 120, 240].map((angle) =>
+        svg("path", {
+          class: "reel-window",
+          d: "M-14 -29 Q0 -36 14 -29 L9 -20 Q0 -24 -9 -20Z",
+          transform: `rotate(${angle})`,
+        }),
+      ),
       svg("circle", { class: "reel-face", r: HUB }),
       svg("circle", { class: "reel-core", r: 11 }),
       ...[0, 120, 240].map((a) =>
@@ -81,6 +88,7 @@ export class TapeTransport {
   private ticks: HTMLElement[];
   private score: Score | undefined;
   private last = 0;
+  private reduced = matchMedia("(prefers-reduced-motion: reduce)");
   private beat = -2;
 
   constructor(
@@ -118,7 +126,8 @@ export class TapeTransport {
       right = Math.sqrt(HUB * HUB + full * progress);
     this.reels[0].setPack(Math.max(HUB, left));
     this.reels[1].setPack(Math.max(HUB, right));
-    if (dt) this.reels.forEach((reel) => reel.turn(dt));
+    if (dt && !this.reduced.matches)
+      this.reels.forEach((reel) => reel.turn((dt * score.bpm) / 120));
 
     const barSeconds = score.seconds / Math.max(1, score.bars),
       bar = Math.min(score.bars - 1, Math.floor(t / barSeconds)),

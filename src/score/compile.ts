@@ -1,48 +1,31 @@
-// Program (src/pattern/evaluate.ts) → Score v2 (src/score/types.ts).
+// Program (src/core/song.ts) → Score v2 (src/score/types.ts).
 //
-// 1. Loop length: `song({ bars })` wins; otherwise the period of every track is found by
-//    querying 64 cycles with randomness frozen to one value (so `?`, `sometimes`, `rand`
-//    do not hide the structure), and the loop is their least common multiple,
-//    at most 64 cycles. A track with no period within 64 cycles is warned about.
-// 2. Each track is queried over the loop. Haps that start inside it become events, after
-//    `.during()` windows; times turn into seconds with `cps`.
-// 3. Each event's sound is resolved by the sample registry (src/score/samples.ts), its
-//    pitch into a MIDI `note`, and its controls into `p` (voice controls only, defaults
-//    left out, envelopes completed) and orbit state.
-// 4. Orbits are made dense, ducked tracks get their own orbit and the kick events that
-//    duck them, and every orbit's delay and reverb settings become a timed list of changes.
+// 1. Each track's part is expanded into its notes over the song's bars (src/core/part.ts);
+//    times turn into seconds with the tempo.
+// 2. Each note's sound is resolved by the sample registry (src/score/samples.ts), and its
+//    settings become the event's `p` (voice parameters only, defaults left out, envelopes
+//    completed) and the state of the bus it plays into.
+// 3. Buses are made dense, ducked tracks get their own bus and the events that
+//    duck them, and every bus's delay and reverb settings become a timed list of changes.
 //
 // The compiler is pure: the same program always gives the same score.
 
-import {
-  CONTROLS,
-  Hap,
-  MiniNotationError,
-  applyDuring,
-  canonicalControl,
-  fraction,
-  isControlMap,
-  isNoteName,
-  noteToMidi,
-  withFrozenRandom,
-  type Location,
-  type Pattern,
-} from "../pattern/index.ts";
-import {
-  DEFAULT_MASTER,
-  lineColumn,
-  withFetchedSounds,
-  type Program,
-} from "../pattern/evaluate.ts";
+import { SOUND_METHODS } from "../core/controls.ts";
+import { expand, type PartNote } from "../core/part.ts";
+import { NotationError } from "../core/notation.ts";
+import { lineColumn } from "../core/run.ts";
+import { withFetchedSounds } from "../core/samples.ts";
+import { DEFAULT_MASTER, type Program } from "../core/song.ts";
+import { midiOf } from "../core/theory.ts";
 import {
   ARRAY_CONTROLS,
   CONSUMED,
   DELAY_STATE,
-  IGNORED_QUIET,
-  IGNORED_WARN,
-  ORBIT_DEFAULTS,
+  KNOWN_CONTROLS,
+  BUS_DEFAULTS,
   REVERB_STATE,
   SYNC_RATES,
+  WORD_CONTROLS,
   VOICE_DEFAULTS,
 } from "./controls.ts";
 import {
@@ -59,26 +42,30 @@ import {
   LIMITS,
   type AssetV2,
   type EventV2,
-  type OrbitChange,
-  type OrbitV2,
+  type BusChange,
+  type BusV2,
   type ParamValue,
   type ScoreV2,
   type SourceV2,
   type TrackV2,
 } from "./types.ts";
 
+/** A range of the song's code, `[start, end)`. */
+export interface Location {
+  start: number;
+  end: number;
+}
+
 export interface CompileOptions {
-  /** Longest loop the period detection may choose, in cycles (default 64). */
-  maxCycles?: number;
-  /** Overrides the loop length in cycles. */
-  cycles?: number;
+  /** Overrides the song's length in bars. */
+  bars?: number;
 }
 
 /** An event whose playback rate or loop needs the length of an asset loaded at runtime. */
 export interface DeferredEvent {
   event: number;
   asset: string;
-  /** `unit("c")`: the player sets `p.speed` = speed × the asset's length in seconds. */
+  /** `.set({ unit: "c" })`: the player sets `p.speed` = speed × the asset's length in seconds. */
   speed?: number;
   /** `loopBegin`/`loopEnd` as fractions; the player sets `src.loop` in seconds. */
   loop?: [number, number];
@@ -88,7 +75,7 @@ export interface CompileResult {
   score: ScoreV2;
   /** Where the player fetches each asset (url, license, root, loop). */
   sources: Record<string, AssetSource>;
-  /** Source locations of each event's haps, by event index (for editor highlighting). */
+  /** Where each event's steps were written, by event index (for editor highlighting). */
   locations: (Location[] | undefined)[];
   deferred: DeferredEvent[];
   warnings: string[];
@@ -104,7 +91,7 @@ export interface CompileResult {
   needsMaps?: string[];
   /**
    * Opt-in packs (Dirt-Samples, the drum machines pack) that hold sounds or banks the program
-   * names without loading the pack: `samples('github:…')` would make them play. The editor adds that line to pasted code.
+   * names without loading the pack: `samples('github:…')` would make them play.
    */
   needsOptIn?: GatedPack[];
 }
@@ -117,125 +104,11 @@ export class CompileError extends Error {
   }
 }
 
-const KNOWN = new Set<string>([
-  ...CONTROLS.keys(),
-  "during",
-  "duckedby",
-  "value",
-]);
 const AMP_ENV = ["attack", "decay", "sustain", "release"] as const;
 const FILTER_ENVS = ["lp", "hp", "bp"] as const;
 const SYNTH_NOTE = 36;
 const SAMPLE_ROOT = 36;
 const ENGINE_ROOT = 48;
-
-// ---------------------------------------------------------------------------------------
-// Loop length
-
-/**
- * The number of cycles after which a pattern repeats, if it does within `cap` cycles.
- * Each cycle's onsets and values are compared with those one period earlier; a period
- * longer than half the cap is confirmed over a second stretch of `cap` cycles.
- */
-export function detectPeriod(pattern: Pattern, cap = 64): number | undefined {
-  return withFrozenRandom(() => {
-    const signatures = (from: number, to: number) => {
-      const cycles: string[][] = Array.from({ length: to - from }, () => []);
-      for (const hap of pattern.queryArc(from, to)) {
-        if (!hap.hasOnset()) continue;
-        const begin = hap.whole!.begin;
-        const c = begin.floor().valueOf();
-        if (c < from || c >= to) continue;
-        cycles[c - from]!.push(
-          `${begin.sub(c).toString()}|${hap.whole!.end.sub(c).toString()}|${stableJson(hap.value)}`,
-        );
-      }
-      return cycles.map((list) => list.sort().join(";"));
-    };
-    let sigs = signatures(0, cap);
-    const repeats = (p: number) => {
-      for (let c = p; c < sigs.length; c++)
-        if (sigs[c] !== sigs[c - p]) return false;
-      return true;
-    };
-    for (let p = 1; p <= cap; p++) {
-      if (p > cap / 2 && sigs.length === cap)
-        sigs = [...sigs, ...signatures(cap, 2 * cap)];
-      if (repeats(p)) return p;
-    }
-    return undefined;
-  });
-}
-
-/** JSON with sorted keys and numbers rounded to 9 significant digits (signal noise). */
-function stableJson(value: unknown): string {
-  if (typeof value === "number")
-    return Number.isFinite(value)
-      ? String(Number(value.toPrecision(9)))
-      : String(value);
-  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
-  if (isControlMap(value))
-    return `{${Object.keys(value)
-      .sort()
-      .map((k) => `${k}:${stableJson(value[k])}`)
-      .join(",")}}`;
-  return JSON.stringify(value) ?? String(value);
-}
-
-function gcd(a: number, b: number): number {
-  while (b) [a, b] = [b, a % b];
-  return a;
-}
-
-/** Loop length in cycles for a program (see the header). */
-export function loopCycles(
-  program: Program,
-  options: CompileOptions = {},
-  warnings: string[] = [],
-): number {
-  if (options.cycles !== undefined) return options.cycles;
-  if (program.cycles !== undefined) return program.cycles;
-  const cap = options.maxCycles ?? 64;
-  let loop = 1;
-  let capped = false;
-  let longestDuring = 0;
-  for (const track of program.tracks) {
-    const period = detectPeriod(track.pattern, cap);
-    if (period === undefined) {
-      warnings.push(
-        `Track "${track.name}" does not repeat within ${cap} cycles; the loop is cut at ${cap}.`,
-      );
-      capped = true;
-      continue;
-    }
-    loop = (loop * period) / gcd(loop, period);
-    if (loop > cap) capped = true;
-    longestDuring = Math.max(longestDuring, duringEnd(track.pattern, cap));
-  }
-  if (capped) {
-    if (loop > cap && !warnings.some((w) => w.includes("does not repeat")))
-      warnings.push(
-        `The tracks only line up after ${loop} cycles; the loop is cut at ${cap}.`,
-      );
-    return cap;
-  }
-  // `.during()` windows reach past the pattern period: extend to a multiple that holds them.
-  if (longestDuring > loop)
-    loop = Math.min(cap, Math.ceil(longestDuring / loop) * loop);
-  return Math.max(1, loop);
-}
-
-/** The end of the latest `.during()` window of a pattern's first cycle. */
-function duringEnd(pattern: Pattern, cap: number): number {
-  let end = 0;
-  for (const hap of pattern.queryArc(0, 1)) {
-    const during = isControlMap(hap.value) ? hap.value.during : undefined;
-    if (Array.isArray(during))
-      for (const window of during as [number, number][])
-        end = Math.max(end, window[1]);
-  }
-  return Math.min(end, cap);
-}
 
 // ---------------------------------------------------------------------------------------
 // Values
@@ -255,15 +128,11 @@ const round = (x: number, digits = 6) => {
   return Math.round(x * f) / f;
 };
 
-/** A MIDI number from a note value: numbers are MIDI, names use the reference's octaves. */
+/** A MIDI number from a note value: numbers are MIDI, names as in `note()`. */
 export function toMidi(value: unknown): number | undefined {
-  if (typeof value === "number")
-    return Number.isFinite(value) ? value : undefined;
-  if (typeof value === "string") {
-    if (isNoteName(value)) return noteToMidi(value);
-    return num(value);
-  }
-  return undefined;
+  return typeof value === "number" || typeof value === "string"
+    ? midiOf(value)
+    : undefined;
 }
 
 export const freqToMidi = (hz: number) => 69 + 12 * Math.log2(hz / 440);
@@ -276,11 +145,11 @@ interface Draft {
   d: number;
   track: number;
   order: number;
-  orbitLabel: number | string;
+  busLabel: number | string;
   src: SourceV2;
   note?: number;
   p: Record<string, ParamValue>;
-  /** Orbit-layer controls of this event, and whether it sends to delay / reverb. */
+  /** Bus-layer controls of this event, and whether it sends to delay / reverb. */
   bus: Record<string, number | string>;
   sendsDelay: boolean;
   sendsReverb: boolean;
@@ -298,8 +167,8 @@ class Compiler {
   readonly registry: SampleRegistry;
   /** Opt-in packs that hold sounds the program names without loading them. */
   readonly optIns = new Set<GatedPack>();
-  readonly cps: number;
-  readonly cycles: number;
+  readonly barsPerSecond: number;
+  readonly bars: number;
   readonly seconds: number;
   private order = 0;
 
@@ -309,7 +178,6 @@ class Compiler {
   ) {
     this.warnings = [...program.warnings];
     this.registry = new SampleRegistry({
-      ...program,
       samples: program.samples.map(withFetchedSounds),
     });
     for (const url of this.registry.needsMaps)
@@ -317,20 +185,18 @@ class Compiler {
         this.warnings.push(
           `The sample map ${url} could not be loaded, so its sounds only fill gaps: Walzer's own sounds of the same names play instead.`,
         );
-    if (!(program.cps >= 0.01 && program.cps <= 10))
+    this.barsPerSecond = program.bpm / 240;
+    if (!(this.barsPerSecond >= 0.01 && this.barsPerSecond <= 10))
+      throw new CompileError(`The tempo must be between 2.4 and 2400 bpm.`);
+    this.bars = options.bars ?? program.bars;
+    if (!(this.bars > 0 && this.bars <= LIMITS.bars))
       throw new CompileError(
-        `The tempo must be between 0.01 and 10 cycles per second.`,
+        `A song has more than 0 and at most ${LIMITS.bars} bars.`,
       );
-    this.cps = program.cps;
-    this.cycles = loopCycles(program, options, this.warnings);
-    if (!(this.cycles > 0 && this.cycles <= LIMITS.cycles))
-      throw new CompileError(
-        `The loop must be between 1 and ${LIMITS.cycles} cycles.`,
-      );
-    this.seconds = this.cycles / this.cps;
+    this.seconds = this.bars / this.barsPerSecond;
     if (this.seconds > LIMITS.seconds)
       throw new CompileError(
-        `The loop lasts ${Math.round(this.seconds)} s; at most ${LIMITS.seconds} s are allowed.`,
+        `The song lasts ${Math.round(this.seconds)} s; at most ${LIMITS.seconds} s are allowed.`,
       );
   }
 
@@ -340,35 +206,23 @@ class Compiler {
     this.warnings.push(message);
   }
 
-  /** The haps of a track that start inside the loop, after `.during()`. */
-  haps(pattern: Pattern, name: string): Hap[] {
-    const cycles = fraction(this.cycles);
-    const query = (pat: Pattern) =>
-      applyDuring(pat, this.cycles)
-        .queryArc(0, cycles)
-        .filter(
-          (h) =>
-            h.hasOnset() && h.whole!.begin.lt(cycles) && h.whole!.begin.gte(0),
-        );
+  /** The notes of a track over the song. */
+  notes(track: Program["tracks"][number], name: string): PartNote[] {
     try {
-      const haps = query(pattern);
-      // Walzer's old `chord()` builder: chord symbols without notes get voiced.
-      const unvoiced = (h: Hap) =>
-        isControlMap(h.value) &&
-        h.value.chord !== undefined &&
-        h.value.note === undefined;
-      const voicing = (pattern as unknown as { voicing?: () => Pattern })
-        .voicing;
-      if (typeof voicing === "function" && haps.some(unvoiced))
-        return query(voicing.call(pattern));
-      return haps;
+      return expand(track.part, {
+        bars: this.bars,
+        seed: this.program.seed >>> 0,
+        loop: this.program.loop,
+      });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
+      // A step that could not be read knows where it is written in the song's code.
+      const offset = error instanceof NotationError ? error.offset : undefined;
       const source = this.program.source;
       const line =
-        error instanceof MiniNotationError && source !== undefined
-          ? `Line ${lineColumn(source, error.position).line}: `
-          : "";
+        offset === undefined || source === undefined
+          ? ""
+          : `Line ${source.slice(0, offset).split("\n").length}: `;
       throw new CompileError(`${line}Track "${name}": ${message}`);
     }
   }
@@ -391,37 +245,36 @@ class Compiler {
     return hit;
   }
 
-  /** One hap → one event draft (or none, for rests and missing bank sounds). */
-  event(hap: Hap, track: number, trackName: string): Draft | undefined {
-    let value: Record<string, unknown>;
-    if (isControlMap(hap.value)) value = { ...hap.value };
-    else if (typeof hap.value === "number") value = { note: hap.value };
-    else if (typeof hap.value === "string")
-      value = isNoteName(hap.value) ? { note: hap.value } : { s: hap.value };
-    else return undefined;
-    if ("value" in value && Object.keys(value).length > 1) {
-      // `"a b".lpf(300)` keeps plain values under `value`; read them like a bare pattern.
-      const v = value.value;
-      if (typeof v === "number" && value.note === undefined) value.note = v;
-      else if (
-        typeof v === "string" &&
-        value.s === undefined &&
-        value.note === undefined
-      )
-        if (isNoteName(v)) value.note = v;
-        else value.s = v;
-    }
-    // Aliases, if a raw key reached here.
-    for (const key in value) {
-      if (CONTROLS.has(key)) continue;
-      const canonical = key === "size" ? "roomsize" : canonicalControl(key);
-      if (canonical && canonical !== key) {
-        value[canonical] ??= value[key];
-        delete value[key];
-      }
-    }
+  /** The track whose note is being compiled, for error messages. */
+  private trackName = "";
 
-    const sound = value.s === undefined ? undefined : String(firstOf(value.s));
+  /** A word where a setting takes a number is a mistake: it is said at once. */
+  private refuse(key: string, raw: string): never {
+    const method =
+      [...SOUND_METHODS].find(([, keys]) => keys.includes(key))?.[0] ?? key;
+    const several = raw.includes(":")
+      ? " Write several values as separate arguments: .adsr(0.01, 0.2, 0.5, 0.3)."
+      : "";
+    throw new CompileError(
+      `Track "${this.trackName}": .${method}() takes a number for "${key}", not "${raw}".${several}`,
+    );
+  }
+
+  /** The number of a setting that takes only numbers; nothing when it is not set. */
+  private number(key: string, value: unknown): number | undefined {
+    const raw = firstOf(value);
+    const n = num(raw);
+    if (n === undefined && typeof raw === "string") this.refuse(key, raw);
+    return n;
+  }
+
+  /** One note → one event draft (or none, for a bank that lacks the sound). */
+  event(note_: PartNote, track: number, trackName: string): Draft | undefined {
+    this.trackName = trackName;
+    const value = note_.values;
+
+    const sound =
+      value.sound === undefined ? undefined : String(firstOf(value.sound));
     if (sound === "~" || sound === "-" || sound === "_" || sound === "")
       return undefined;
 
@@ -430,11 +283,8 @@ class Compiler {
     const freq = num(firstOf(value.freq));
     if (freq !== undefined && freq > 0) note = freqToMidi(freq);
     else if (value.note !== undefined) note = toMidi(firstOf(value.note));
-    else if (value.midinote !== undefined) note = num(firstOf(value.midinote));
-    if (note !== undefined && value.up !== undefined)
-      note += num(value.up) ?? 0;
 
-    const n = num(firstOf(value.n));
+    const n = this.number("variant", value.variant);
     const bank =
       value.bank === undefined ? undefined : String(firstOf(value.bank));
     const found: Resolved =
@@ -481,17 +331,19 @@ class Compiler {
         : found;
 
     // Timing.
-    const whole = hap.whole!;
-    const begin = whole.begin.valueOf();
-    const length = whole.duration.valueOf();
-    const duration = num(value.duration);
-    const clip = num(value.clip);
-    let d = ((duration ?? length) * (clip ?? 1)) / this.cps;
+    const gate = this.number("gate", value.gate);
+    let d = (note_.length * (gate ?? 1)) / this.barsPerSecond;
     if (!(d > 0)) return undefined;
     d = Math.min(d, LIMITS.gate);
-    let t = begin / this.cps;
+    let t = note_.start / this.barsPerSecond;
     const nudge = num(value.nudge);
-    if (nudge) t = (((t + nudge) % this.seconds) + this.seconds) % this.seconds;
+    if (nudge) {
+      t += nudge;
+      if (this.program.loop)
+        t = ((t % this.seconds) + this.seconds) % this.seconds;
+      else if (t < 0) t = 0;
+      else if (t >= this.seconds) return undefined;
+    }
 
     // Controls.
     const p: Record<string, ParamValue> = {};
@@ -500,69 +352,45 @@ class Compiler {
     if (synth) Object.assign(p, resolved.params);
     for (const [key, raw] of Object.entries(value)) {
       if (CONSUMED.has(key)) continue;
-      if (IGNORED_QUIET.has(key)) continue;
-      if (IGNORED_WARN.has(key)) {
-        this.warn(
-          `ignored:${key}`,
-          `The control "${key}" has no effect in Walzer and is ignored.`,
-        );
-        continue;
-      }
-      if (key === "lfo" && !(synth && resolved.wave.startsWith("z_"))) continue;
-      if (!KNOWN.has(key)) {
+      if (!KNOWN_CONTROLS.has(key)) {
         this.warn(
           `unknown-control:${key}`,
-          `Unknown control "${key}" is ignored.`,
+          `"${key}" is not a parameter of the score; it is ignored.`,
         );
         continue;
       }
       const sync = SYNC_RATES[key];
       if (sync) {
-        const rate = num(firstOf(raw));
-        if (rate !== undefined) p[sync] = rate * this.cps;
-        continue;
-      }
-      if (key === "tremolorate") {
-        const rate = num(firstOf(raw));
-        if (rate !== undefined) p.tremolo = rate;
+        const rate = this.number(key, raw);
+        if (rate !== undefined) p[sync] = rate * this.barsPerSecond;
         continue;
       }
       const v = this.paramValue(key, raw);
       if (v !== undefined) p[key] = v;
     }
-    const gainCurve = this.program.gainCurve;
-    if (gainCurve) {
-      const g =
-        typeof p.gain === "number" ? p.gain : (VOICE_DEFAULTS.gain as number);
-      const curved = Number(gainCurve(g));
-      if (Number.isFinite(curved)) p.gain = curved;
-    }
-
     if (resolved.kind === "sample" && resolved.level !== undefined)
       p.gain =
         (typeof p.gain === "number"
           ? p.gain
           : (VOICE_DEFAULTS.gain as number)) * resolved.level;
 
-    // Orbit state carried by this event.
+    // Bus state carried by this event.
     for (const key of [...DELAY_STATE, ...REVERB_STATE]) {
       const raw = value[key];
       if (raw === undefined) continue;
       if (key === "ir") {
-        const ir = this.impulse(raw, value.i);
+        const ir = this.impulse(raw, value.irvariant);
         if (ir) bus.ir = ir;
         continue;
       }
       const v =
-        typeof raw === "string" && num(raw) === undefined
+        key === "roomtype" && typeof raw === "string" && num(raw) === undefined
           ? raw
-          : num(firstOf(raw));
+          : this.number(key, raw);
       if (v !== undefined) bus[key] = v;
     }
-    const delaysync = num(firstOf(value.delaysync));
-    if (delaysync !== undefined) bus.delaytime = delaysync / this.cps;
-    if (num(value.lock) === 1 && typeof bus.delaytime === "number")
-      bus.delaytime = bus.delaytime / this.cps;
+    const delaysync = this.number("delaysync", value.delaysync);
+    if (delaysync !== undefined) bus.delaytime = delaysync / this.barsPerSecond;
     if (typeof bus.delayfeedback === "number")
       bus.delayfeedback = Math.min(0.98, bus.delayfeedback);
     const sendsDelay = (num(firstOf(value.delay)) ?? 0) > 0;
@@ -578,7 +406,7 @@ class Compiler {
     } else {
       const gated =
         resolved.gated ||
-        clip !== undefined ||
+        gate !== undefined ||
         loopFlag ||
         value.release !== undefined;
       let loop = resolved.loop;
@@ -616,22 +444,23 @@ class Compiler {
         `An event of track "${trackName}" has more than ${LIMITS.paramKeys} controls.`,
       );
 
-    const orbitRaw = firstOf(value.orbit);
-    const orbitLabel = num(orbitRaw) ?? 1;
+    const busLabel = this.number("bus", value.bus) ?? 1;
 
     return {
       t,
       d,
       track,
       order: this.order++,
-      orbitLabel,
+      busLabel,
       src,
       ...(note === undefined ? {} : { note: round(note, 4) }),
       p,
       bus,
       sendsDelay,
       sendsReverb,
-      ...(hap.context.locations ? { locations: hap.context.locations } : {}),
+      ...(note_.sites.length
+        ? { locations: note_.sites.map(([start, end]) => ({ start, end })) }
+        : {}),
       ...(deferred ? { deferred } : {}),
       sound:
         resolved.kind === "sample"
@@ -680,8 +509,8 @@ class Compiler {
         return list;
       }
       this.warn(
-        `composite:${key}`,
-        `"${key}" was given several values ("a:b"); the first one is used.`,
+        `list:${key}`,
+        `"${key}" takes one value, not a list; the first one is used.`,
       );
       return this.paramValue(key, raw[0]);
     }
@@ -690,6 +519,7 @@ class Compiler {
     if (typeof raw === "string") {
       const n = num(raw);
       if (n !== undefined) return n;
+      if (!WORD_CONTROLS.has(key)) this.refuse(key, raw);
       if (raw.length > LIMITS.string) return raw.slice(0, LIMITS.string);
       return raw;
     }
@@ -765,31 +595,23 @@ class Compiler {
     const drafts: Draft[] = [];
     const ducked = new Map<
       number,
-      { by: string; depth: number; attack: number; onset?: number }
+      { by: string; depth: number; attack: number }
     >();
     const names = new Set<string>();
     program.tracks.forEach((track, index) => {
       let name = track.name.trim().slice(0, 60) || `track${index + 1}`;
       while (names.has(name)) name = `${name}'`.slice(-60);
       names.add(name);
-      let intensity = track.intensity;
-      const haps = this.haps(track.pattern, name);
-      for (const hap of haps) {
-        const value = hap.value;
-        if (isControlMap(value)) {
-          if (intensity === undefined && typeof value.intensity === "number")
-            intensity = value.intensity;
-          if (typeof value.duckedby === "string" && !ducked.has(index))
-            ducked.set(index, {
-              by: value.duckedby,
-              depth: num(firstOf(value.duckdepth)) ?? 0.4,
-              attack: num(firstOf(value.duckattack)) ?? 0.18,
-              ...(num(firstOf(value.duckonset)) === undefined
-                ? {}
-                : { onset: num(firstOf(value.duckonset)) }),
-            });
-        }
-        const draft = this.event(hap, index, name);
+      const intensity = track.intensity;
+      for (const note of this.notes(track, name)) {
+        const value = note.values;
+        if (typeof value.duckedby === "string" && !ducked.has(index))
+          ducked.set(index, {
+            by: value.duckedby,
+            depth: num(firstOf(value.duckdepth)) ?? 0.4,
+            attack: num(firstOf(value.duckattack)) ?? 0.18,
+          });
+        const draft = this.event(note, index, name);
         if (!draft) continue;
         if (ducked.has(index)) {
           // The ducked track's own duck values describe how it ducks, not what it triggers.
@@ -811,45 +633,50 @@ class Compiler {
         `The loop has ${drafts.length} events; at most ${LIMITS.events} are allowed.`,
       );
 
-    // Dense orbits: the program's orbit numbers in ascending order, then one
-    // orbit per ducked track.
-    const labels = [...new Set(drafts.map((d) => d.orbitLabel))].sort((a, b) =>
+    // Dense buses: the program's bus numbers in ascending order, then one
+    // bus per ducked track.
+    const labels = [...new Set(drafts.map((d) => d.busLabel))].sort((a, b) =>
       typeof a === "number" && typeof b === "number"
         ? a - b
         : String(a).localeCompare(String(b)),
     );
     if (!labels.length) labels.push(1);
-    const orbitOf = new Map<number | string, number>(
+    const busOf = new Map<number | string, number>(
       labels.map((l, i) => [l, i]),
     );
-    const orbitLabels: (number | string)[] = [...labels];
-    const duckOrbit = new Map<number, number>();
-    // By track name, so that lane order (which intensity groups change) leaves orbits alone.
+    const busLabels: (number | string)[] = [...labels];
+    const duckBus = new Map<number, number>();
+    // By track name, so that lane order (which intensity groups change) leaves buses alone.
     const byName = [...ducked.keys()].sort((a, b) =>
       tracks[a]!.name < tracks[b]!.name ? -1 : 1,
     );
     for (const trackIndex of byName) {
       const sample = drafts.find((d) => d.track === trackIndex);
-      const base = sample?.orbitLabel ?? labels[0]!;
-      duckOrbit.set(trackIndex, orbitLabels.length);
-      orbitLabels.push(`${base}:${tracks[trackIndex]!.name}`);
+      const base = sample?.busLabel ?? labels[0]!;
+      duckBus.set(trackIndex, busLabels.length);
+      busLabels.push(`${base}:${tracks[trackIndex]!.name}`);
     }
-    if (orbitLabels.length > LIMITS.orbits)
+    if (busLabels.length > LIMITS.buses)
       throw new CompileError(
-        `A score has at most ${LIMITS.orbits} orbits; this one needs ${orbitLabels.length}.`,
+        `A score has at most ${LIMITS.buses} buses; this one needs ${busLabels.length}.`,
       );
-    const dense = (d: Draft) =>
-      duckOrbit.get(d.track) ?? orbitOf.get(d.orbitLabel)!;
+    const dense = (d: Draft) => duckBus.get(d.track) ?? busOf.get(d.busLabel)!;
 
-    // Duck triggers: Walzer's `.duck()` (kick events, or the events of the named track)
-    // and the reference's own `duckorbit`.
+    // Duck triggers: `.duck()` (kick events, or the events of the named track) and an
+    // event's own `duckbus` (the buses it ducks, by number).
     const trackNames = tracks.map((t) => t.name);
+    for (const [index, duck] of ducked)
+      if (duck.by !== "kick" && !trackNames.includes(duck.by))
+        this.warn(
+          `duck:${duck.by}`,
+          `.duck() of "${trackNames[index]}" names the track "${duck.by}", which the song does not have; nothing ducks it.`,
+        );
     for (const d of drafts) {
       const targets: number[] = [];
       const depth: number[] = [];
       const attack: number[] = [];
       const onset: number[] = [];
-      const explicit = d.p.duckorbit;
+      const explicit = d.p.duckbus;
       if (explicit !== undefined) {
         const list = Array.isArray(explicit) ? explicit : [explicit];
         const at = (key: string, i: number, fallback: number) => {
@@ -858,7 +685,7 @@ class Compiler {
           return typeof v === "number" ? v : fallback;
         };
         list.forEach((label, i) => {
-          const target = orbitOf.get(
+          const target = busOf.get(
             typeof label === "number" ? label : Number(label),
           );
           if (target === undefined) return;
@@ -876,17 +703,17 @@ class Compiler {
             ? isKickSound(d.sound) || trackNames[d.track] === "kick"
             : trackNames[d.track] === duck.by;
         if (!trigger) continue;
-        targets.push(duckOrbit.get(trackIndex)!);
+        targets.push(duckBus.get(trackIndex)!);
         depth.push(duck.depth);
         attack.push(duck.attack);
-        onset.push(duck.onset ?? 0.001);
+        onset.push(0.001);
       }
-      delete d.p.duckorbit;
+      delete d.p.duckbus;
       delete d.p.duckdepth;
       delete d.p.duckattack;
       delete d.p.duckonset;
       if (targets.length) {
-        d.p.duckorbit = targets;
+        d.p.duckbus = targets;
         d.p.duckdepth = depth;
         d.p.duckattack = attack;
         d.p.duckonset = onset;
@@ -896,8 +723,8 @@ class Compiler {
     // Order: by onset; ties keep track order, then compiler order.
     drafts.sort((a, b) => a.t - b.t || a.track - b.track || a.order - b.order);
 
-    const orbits: OrbitV2[] = orbitLabels.map((label) => ({ label }));
-    this.orbitStates(drafts, orbits, dense);
+    const buses: BusV2[] = busLabels.map((label) => ({ label }));
+    this.busStates(drafts, buses, dense);
 
     // Assets.
     const sources: Record<string, AssetSource> = {};
@@ -932,13 +759,13 @@ class Compiler {
     const locations: (Location[] | undefined)[] = [];
     const deferred: DeferredEvent[] = [];
     for (const d of drafts) {
-      const orbit = dense(d);
+      const bus = dense(d);
       const t = Math.min(round(d.t), round(this.seconds - 1e-6));
       const event: EventV2 = {
         t,
         d: Math.max(round(d.d), 1e-6),
         track: d.track,
-        ...(orbit ? { orbit } : {}),
+        ...(bus ? { bus } : {}),
         src: d.src,
         ...(d.note === undefined ? {} : { note: d.note }),
         ...(Object.keys(d.p).length ? { p: d.p } : {}),
@@ -953,15 +780,15 @@ class Compiler {
       ...(program.title
         ? { title: program.title.slice(0, LIMITS.string) }
         : {}),
-      cps: this.cps,
-      cycles: this.cycles,
+      bpm: program.bpm,
+      bars: this.bars,
       seconds: this.seconds,
       ...(program.loop ? {} : { loop: false, tail: program.tail }),
       seed: program.seed >>> 0,
       ...(program.maxPolyphony ? { maxPolyphony: program.maxPolyphony } : {}),
       master: program.master ?? { ...DEFAULT_MASTER },
       tracks,
-      orbits,
+      buses,
       assets,
       events,
     };
@@ -986,20 +813,20 @@ class Compiler {
   }
 
   /**
-   * Orbit delay and reverb state: events that send to an effect set its
+   * Bus delay and reverb state: events that send to an effect set its
    * bus settings at their onset; a looping score starts in the state it ends in.
    */
-  private orbitStates(
+  private busStates(
     drafts: Draft[],
-    orbits: OrbitV2[],
+    buses: BusV2[],
     dense: (d: Draft) => number,
   ): void {
     const reverbs = new Set<string>();
     let reverbSeconds = 0;
     const seed = this.program.seed >>> 0;
-    orbits.forEach((orbit, index) => {
+    buses.forEach((bus, index) => {
       const defaults: Record<string, number | string | undefined> = {
-        ...ORBIT_DEFAULTS,
+        ...BUS_DEFAULTS,
         roomseed: seed,
       };
       // A looping score starts in the state it ends in: one pass finds that state, a
@@ -1020,7 +847,7 @@ class Compiler {
       }
       const initial = this.program.loop ? end : { ...defaults, ...first };
       const state: Record<string, number | string | undefined> = { ...initial };
-      const changes: OrbitChange[] = [];
+      const changes: BusChange[] = [];
       for (const d of drafts) {
         if (dense(d) !== index) continue;
         const keys = [
@@ -1039,11 +866,15 @@ class Compiler {
         if (!Object.keys(change).length) continue;
         const last = changes[changes.length - 1];
         if (last && d.t - last.t < 0.01) Object.assign(last, change);
-        else changes.push({ t: round(d.t), ...change });
+        else
+          changes.push({
+            t: Math.min(round(d.t), round(this.seconds - 1e-6)),
+            ...change,
+          });
       }
       for (const [key, v] of Object.entries(initial))
         if (v !== undefined && v !== defaults[key])
-          (orbit as Record<string, unknown>)[key] = v;
+          (bus as Record<string, unknown>)[key] = v;
       // Merged changes (10 ms apart or less) may end up changing nothing.
       const kept = changes.filter((c) => Object.keys(c).length > 1);
       // Reverb budget across the score.
@@ -1051,7 +882,7 @@ class Compiler {
       if (sends) {
         const config = (s: Record<string, unknown>) =>
           REVERB_STATE.map((k) => String(s[k] ?? defaults[k] ?? "")).join("|");
-        const walk: Record<string, unknown> = { ...defaults, ...orbit };
+        const walk: Record<string, unknown> = { ...defaults, ...bus };
         const configs = [config(walk)];
         for (const c of kept) {
           Object.assign(walk, c);
@@ -1070,14 +901,14 @@ class Compiler {
             `The score needs ${reverbs.size} different reverbs (${round(reverbSeconds, 1)} s of room size); at most ${LIMITS.reverbs} and ${LIMITS.reverbSeconds} s are allowed.`,
           );
       }
-      if (kept.length > LIMITS.orbitChanges) {
+      if (kept.length > LIMITS.busChanges) {
         this.warn(
           `changes:${index}`,
-          `Orbit ${orbit.label} changes its effects more than ${LIMITS.orbitChanges} times; later changes are dropped.`,
+          `Bus ${bus.label} changes its effects more than ${LIMITS.busChanges} times; later changes are dropped.`,
         );
-        kept.length = LIMITS.orbitChanges;
+        kept.length = LIMITS.busChanges;
       }
-      if (kept.length) orbit.changes = kept;
+      if (kept.length) bus.changes = kept;
     });
   }
 }
@@ -1086,7 +917,7 @@ function firstOf(value: unknown): unknown {
   return Array.isArray(value) ? value[0] : value;
 }
 
-/** Compiles an evaluated program into a Score v2 plus the data the player and editor need. */
+/** Compiles a program into a Score v2 plus the data the player and editor need. */
 export function compileProgram(
   program: Program,
   options: CompileOptions = {},
@@ -1094,11 +925,13 @@ export function compileProgram(
   try {
     return new Compiler(program, options).compile();
   } catch (error) {
-    // Mini-notation is parsed lazily, so its errors can surface anywhere a track is
-    // queried (the loop length too); name their line wherever they come from.
-    if (error instanceof MiniNotationError && program.source !== undefined)
+    if (
+      error instanceof NotationError &&
+      error.offset !== undefined &&
+      program.source !== undefined
+    )
       throw new CompileError(
-        `Line ${lineColumn(program.source, error.position).line}: ${error.message}`,
+        `Line ${lineColumn(program.source, error.offset).line}: ${error.message}`,
       );
     throw error;
   }

@@ -1,4 +1,4 @@
-// The hover widgets of sound controls: reading and rewriting control values in the code
+// The hover widgets of sound methods: reading and rewriting their values in the code
 // (src/ui/control-params.ts) and the curves drawn for them (src/ui/control-graphs.ts).
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -8,6 +8,7 @@ import {
   controlCall,
   controlKeys,
   formatNumber,
+  methodFor,
   readParam,
   writeParam,
 } from "../src/ui/control-params.ts";
@@ -24,7 +25,7 @@ import {
 } from "../src/ui/control-graphs.ts";
 import { scaleFor } from "../src/ui/control-widgets.ts";
 import { soundWave } from "../src/ui/help/index.ts";
-import { evaluate } from "../src/pattern/evaluate.ts";
+import { evaluate } from "../src/core/run.ts";
 import { compileProgram } from "../src/score/compile.ts";
 
 /** The control call named by the first `needle` in `source`. */
@@ -55,19 +56,29 @@ function write(
     .reduce((s, c) => s.slice(0, c.from) + c.insert + s.slice(c.to), source);
 }
 
-const SONG = `lead: note("c4 e4").s("sawtooth").adsr(".01:.2:.5:.3").lpf(800).lpq(4).pan(sine.range(.2, .8)).gain("0.5 1")`;
+const SONG = `const lead = note("c4 e4").sound("sawtooth").adsr(.01, .2, .5, .3).lpf(800).lpq(4).pan(sine.range(.2, .8)).gain("0.5 1");`;
 
-test("controls are read from the chain: numbers, string parts, ranges and code", () => {
+test("settings are read from the chain: numbers, words, ranges and code", () => {
   assert.deepEqual(controlKeys("adsr"), [
     "attack",
     "decay",
     "sustain",
     "release",
   ]);
-  assert.deepEqual(controlKeys("lpf"), ["cutoff", "resonance", "lpenv"]);
+  assert.deepEqual(controlKeys("lpf"), ["lpf", "lpq", "lpenv"]);
   assert.deepEqual(controlKeys("room"), ["room", "roomsize"]);
-  assert.deepEqual(controlKeys("soft"), ["distort", "distortvol"]);
+  assert.deepEqual(controlKeys("distort"), [
+    "distort",
+    "distortvol",
+    "distorttype",
+  ]);
+  assert.deepEqual(controlKeys("gate"), ["gate"]);
   assert.equal(controlKeys("fast"), undefined);
+  // The method whose first argument sets a parameter.
+  assert.equal(methodFor("fmi"), "fm");
+  assert.equal(methodFor("phaserrate"), "phaser");
+  assert.equal(methodFor("bus"), "bus");
+  assert.equal(methodFor("roomsize"), "roomsize");
 
   const decay = read(SONG, "adsr", "decay");
   assert.equal(decay.kind, "number");
@@ -77,20 +88,30 @@ test("controls are read from the chain: numbers, string parts, ranges and code",
     ".2",
   );
   // Other calls of the chain, from any of them.
-  const cutoff = read(SONG, "adsr", "cutoff");
+  const cutoff = read(SONG, "adsr", "lpf");
   assert.equal(cutoff.kind === "number" && cutoff.value, 800);
-  assert.equal(read(SONG, "lpf", "resonance").kind, "number");
+  const resonance = read(SONG, "lpf", "lpq");
+  assert.equal(resonance.kind === "number" && resonance.value, 4);
+  const second = read(`const x = note("c").lpf(800, 6);`, "lpf", "lpq");
+  assert.equal(second.kind === "number" && second.value, 6);
   const pan = read(SONG, "lpf", "pan");
   assert.deepEqual(
     pan.kind === "range" && [pan.lo.value, pan.hi.value],
     [0.2, 0.8],
   );
-  // A pattern is code; a control the chain does not set is absent.
+  // A notation string is code; a setting the chain does not make is absent.
   assert.equal(read(SONG, "lpf", "gain").kind, "code");
   assert.equal(read(SONG, "lpf", "room").kind, "absent");
+  // One word in a string.
+  const curve = read(
+    `const x = sound("bd").distort(3, .5, "hard");`,
+    "distort",
+    "distorttype",
+  );
+  assert.equal(curve.kind === "word" && curve.value, "hard");
   // Arithmetic is read, not rewritten.
   const sync = read(
-    `x: s("bd").delay(.5).delaysync(3 / 16)`,
+    `const x = sound("bd").delay(.5).delaysync(3 / 16);`,
     "delay",
     "delaysync",
   );
@@ -98,26 +119,23 @@ test("controls are read from the chain: numbers, string parts, ranges and code",
   // The value under the pointer names its call, also inside a signal's range.
   assert.equal(site(SONG, "800").name, "lpf");
   assert.equal(site(SONG, ".8)").name, "pan");
-  assert.equal(site(`x: s("bd").duck(.4, .2)`, ".2)").name, "duck");
+  assert.equal(site(`const x = sound("bd").duck(.4, .2);`, ".2)").name, "duck");
 });
 
-test("edits keep the code's style and add what the chain does not set", () => {
+test("edits keep the code's style, add what the chain does not set, and change what the song plays", () => {
   assert.match(
     write(SONG, "adsr", "attack", 0.0537),
-    /adsr\("\.054:\.2:\.5:\.3"\)/,
+    /adsr\(\.054, \.2, \.5, \.3\)/,
   );
   assert.match(
     write(SONG, "adsr", "release", 1.5),
-    /adsr\("\.01:\.2:\.5:1\.5"\)/,
+    /adsr\(\.01, \.2, \.5, 1\.5\)/,
   );
   assert.match(
-    write(SONG, "lpf", "cutoff", 1234.5, { decimals: 0 }),
+    write(SONG, "lpf", "lpf", 1234.5, { decimals: 0 }),
     /lpf\(1230\)/,
   );
-  assert.match(
-    write(SONG, "lpf", "resonance", 7.26, { decimals: 1 }),
-    /lpq\(7\.3\)/,
-  );
+  assert.match(write(SONG, "lpf", "lpq", 7.26, { decimals: 1 }), /lpq\(7\.3\)/);
   assert.match(
     write(SONG, "lpf", "pan", 0.31, { end: "lo" }),
     /range\(\.31, \.8\)/,
@@ -128,59 +146,98 @@ test("edits keep the code's style and add what the chain does not set", () => {
   );
   // Code is left alone.
   assert.equal(write(SONG, "lpf", "gain", 0.3), SONG);
-  // A new control goes after the call under the pointer, in the chain's number style.
+  // A new setting goes after the call under the pointer, in the chain's number style,
+  // as the method that sets it.
   assert.match(
-    write(SONG, "lpf", "roomsize", 0.5, { insert: "size" }),
-    /\.lpf\(800\)\.size\(\.5\)\.lpq/,
+    write(SONG, "lpf", "roomsize", 0.5),
+    /\.lpf\(800\)\.roomsize\(\.5\)\.lpq/,
   );
+  assert.match(write(SONG, "lpf", "fmi", 2), /\.lpf\(800\)\.fm\(2\)\.lpq/);
   assert.match(
     write(SONG, "lpf", "ftype", "ladder"),
     /\.lpf\(800\)\.ftype\("ladder"\)/,
   );
   assert.match(
-    write(`x: s("saw").ftype("12db").lpf(300)`, "lpf", "ftype", "24db"),
+    write(
+      `const x = sound("saw").ftype("12db").lpf(300);`,
+      "lpf",
+      "ftype",
+      "24db",
+    ),
     /ftype\("24db"\)\.lpf/,
   );
-  // The next part of a colon value, and the next argument of a function.
+  // The next argument of the call under the pointer.
   assert.match(
-    write(`x: s("saw").adsr("0.01:0.2")`, "adsr", "sustain", 0.5),
-    /adsr\("0\.01:0\.2:0\.5"\)/,
+    write(`const x = sound("saw").adsr(0.01, 0.2);`, "adsr", "sustain", 0.5),
+    /adsr\(0\.01, 0\.2, 0\.5\)/,
   );
   assert.match(
-    write(`x: s("saw").duck(0.4)`, "duck", "duck#1", 0.25),
+    write(`const x = sound("saw").lpf(800);`, "lpf", "lpq", 4),
+    /lpf\(800, 4\)/,
+  );
+  // An argument further on than the next one becomes a call of its own.
+  assert.match(
+    write(`const x = sound("saw").lpf(800);`, "lpf", "lpenv", 2),
+    /lpf\(800\)\.lpenv\(2\)/,
+  );
+  // A setting without a method of its own is written as a later argument of the call,
+  // with the defaults in between, and every edit still evaluates.
+  const curve = write(
+    `const x = sound("saw").distort(3);`,
+    "distort",
+    "distorttype",
+    "fold",
+  );
+  assert.match(curve, /distort\(3, 1, "fold"\)/);
+  assert.match(
+    write(
+      `const x = sound("saw").distort(3, .5);`,
+      "distort",
+      "distorttype",
+      "hard",
+    ),
+    /distort\(3, \.5, "hard"\)/,
+  );
+  assert.match(
+    write(curve, "distort", "distorttype", "diode"),
+    /distort\(3, 1, "diode"\)/,
+  );
+  const [event] = compileProgram(
+    evaluate(`${curve}\nexport default song({ bars: 1 }, { x });`),
+  ).score.events;
+  assert.equal(event?.p?.distorttype, "fold");
+  assert.match(
+    write(`const x = sound("saw").duck(0.4);`, "duck", "duck#1", 0.25),
     /duck\(0\.4, 0\.25\)/,
   );
   assert.match(
-    write(`x: s("saw").duck(.4, .2)`, "duck", "duck#0", 0.6),
+    write(`const x = sound("saw").duck(.4, .2);`, "duck", "duck#0", 0.6),
     /duck\(\.6, \.2\)/,
   );
   assert.equal(formatNumber(0.25, 3, true), ".25");
   assert.equal(formatNumber(-0.5, 2, true), "-.5");
   assert.equal(formatNumber(4199.6, 0), "4200");
   assert.equal(formatNumber(1e-9), "0");
-});
 
-test("an edited control changes what the compiled song plays", () => {
+  // An edited setting changes what the compiled song plays.
   const params = (source: string) =>
     compileProgram(evaluate(source)).score.events[0]!.p as Record<
       string,
       number
     >;
-  const source = `setcps(1)\nlead: note("c4").s("sawtooth").adsr(".01:.2:.5:.3").lpf(800)`;
-  assert.equal(params(source).cutoff, 800);
+  const source = `export default song({ bars: 1 }, { lead: note("c4").sound("sawtooth").adsr(.01, .2, .5, .3).lpf(800) });`;
+  assert.equal(params(source).lpf, 800);
   const edited = write(
-    write(source, "lpf", "cutoff", 2500),
+    write(source, "lpf", "lpf", 2500),
     "adsr",
     "sustain",
     0.25,
   );
-  assert.equal(params(edited).cutoff, 2500);
+  assert.equal(params(edited).lpf, 2500);
   assert.equal(params(edited).sustain, 0.25);
-  // Added controls take effect as well.
-  assert.equal(
-    params(write(source, "lpf", "resonance", 12, { insert: "lpq" })).resonance,
-    12,
-  );
+  // Added settings take effect as well.
+  assert.equal(params(write(source, "lpf", "lpq", 12)).lpq, 12);
+  assert.equal(params(write(source, "lpf", "hpf", 90)).hpf, 90);
 });
 
 test("curves follow the engine", () => {
@@ -232,17 +289,15 @@ test("curves follow the engine", () => {
   );
   assert.ok(longer.handles[0]!.x > attack!.x * 3);
 
-  const picture = filterPicture({ lp }, "lp", { hz: "cutoff", q: "resonance" });
+  const picture = filterPicture({ lp }, "lp", { hz: "lpf", q: "lpq" });
   const [handle] = picture.handles;
   const at = handle!.move(handle!.x, handle!.y);
-  assert.ok(
-    Math.abs(at.cutoff! - 1000) < 1 && Math.abs(at.resonance! - 6) < 0.01,
-  );
+  assert.ok(Math.abs(at.lpf! - 1000) < 1 && Math.abs(at.lpq! - 6) < 0.01);
   // A swept cutoff has no handle: its ends are the sliders.
   assert.equal(
     filterPicture({ lp: { ...lp, sweep: [200, 2000] } }, "lp", {
-      hz: "cutoff",
-      q: "resonance",
+      hz: "lpf",
+      q: "lpq",
     }).handles.length,
     0,
   );

@@ -1,8 +1,7 @@
-// How the score compiler treats each control by layer: what goes
-// into an event's `p`, what becomes orbit state, what the compiler consumes itself and what
-// is accepted and dropped.
+// The parameters of Score v2 and how the score compiler treats each: what goes into an
+// event's `p`, what becomes bus state and what the compiler reads itself.
 
-/** Bus settings: per-orbit state, set by events that send to that effect. */
+/** Bus settings: per-bus state, set by events that send to that effect. */
 export const DELAY_STATE = ["delaytime", "delayfeedback"] as const;
 export const REVERB_STATE = [
   "roomsize",
@@ -17,8 +16,8 @@ export const REVERB_STATE = [
   "irspeed",
 ] as const;
 
-/** Orbit defaults. `roomseed` defaults to the score seed. */
-export const ORBIT_DEFAULTS: Record<string, number | string | undefined> = {
+/** Bus defaults. `roomseed` defaults to the score seed. */
+export const BUS_DEFAULTS: Record<string, number | string | undefined> = {
   delaytime: 0.25,
   delayfeedback: 0.5,
   roomsize: 2,
@@ -31,105 +30,22 @@ export const ORBIT_DEFAULTS: Record<string, number | string | undefined> = {
   irspeed: 1,
 };
 
-/** Controls the compiler consumes (source, pattern and score layers); never in `p`. */
+/** Parameters the compiler reads itself (source, timing, bus); never in `p`. */
 export const CONSUMED = new Set([
-  "s",
-  "n",
+  "sound",
+  "variant",
   "bank",
-  "i",
+  "irvariant",
   "note",
   "freq",
-  "octave",
-  "midinote",
-  "up",
   "unit",
-  "clip",
-  "duration",
+  "gate",
   "nudge",
-  "cps",
   "delaysync",
-  "lock",
-  "intensity",
-  "during",
   "duckedby",
-  "orbit",
-  "value",
-  "_slices",
+  "bus",
   ...DELAY_STATE,
   ...REVERB_STATE,
-  // tonal controls the pattern library consumes before audio
-  "chord",
-  "dictionary",
-  "anchor",
-  "offset",
-  "octaves",
-]);
-
-/** Accepted and ignored without a warning: visuals, MIDI, OSC, metadata. */
-export const IGNORED_QUIET = new Set([
-  "midichan",
-  "midicmd",
-  "midiport",
-  "midimap",
-  "midibend",
-  "miditouch",
-  "ccn",
-  "ccv",
-  "ctlNum",
-  "nrpnn",
-  "nrpv",
-  "progNum",
-  "polyTouch",
-  "sysexid",
-  "sysexdata",
-  "songPtr",
-  "expression",
-  "sustainpedal",
-  "color",
-  "label",
-  "activeLabel",
-  "analyze",
-  "fft",
-  "uid",
-  "val",
-  "frameRate",
-  "frames",
-  "hours",
-  "minutes",
-  "seconds",
-  "channel",
-  "channels",
-  "panspan",
-  "pansplay",
-  "panwidth",
-  "panorient",
-  "source",
-  "overgain",
-  "overshape",
-  "fmvelocity",
-]);
-
-/** Accepted and ignored with one warning: SuperDirt internals with no Walzer meaning. */
-export const IGNORED_WARN = new Set([
-  "gate",
-  "fadeTime",
-  "fadeInTime",
-  "rate",
-  "voice",
-  "ctranspose",
-  "mtranspose",
-  "harmonic",
-  "stepsPerOctave",
-  "octaveR",
-  "degree",
-  "semitone",
-  "pitch1",
-  "pitch2",
-  "pitch3",
-  "muffle",
-  "stereo",
-  "perc",
-  "percf",
 ]);
 
 /** Voice controls whose value is an array. */
@@ -137,7 +53,7 @@ export const ARRAY_CONTROLS = new Set([
   "partials",
   "phases",
   "zzfx",
-  "duckorbit",
+  "duckbus",
   "duckdepth",
   "duckattack",
   "duckonset",
@@ -145,7 +61,7 @@ export const ARRAY_CONTROLS = new Set([
 ]);
 
 /**
- * Engine defaults of voice controls that are well established (docs or measured); an
+ * Engine defaults of voice controls that are settled; an
  * event value equal to one is left out of `p`. Proposed (†) defaults are not listed, so
  * a value the code sets is always written.
  */
@@ -169,7 +85,27 @@ export const VOICE_DEFAULTS: Record<string, number | string> = {
   stretch: 0,
 };
 
-/** `…sync` LFO rates in cycles, converted to Hz with the tempo: key → target. */
+/**
+ * Voice controls that take a name (`.ftype("ladder")`, `.vowel("a")`) or an expression.
+ * Every other control takes numbers only.
+ */
+export const WORD_CONTROLS: ReadonlySet<string> = new Set([
+  "ftype",
+  "vowel",
+  "distorttype",
+  "fmenv",
+  "fmwave",
+  "warpmode",
+  "wtshape",
+  "warpshape",
+  "lpshape",
+  "hpshape",
+  "bpshape",
+  "tremoloshape",
+  "byteBeatExpression",
+]);
+
+/** `…sync` LFO rates in rounds per bar, converted to Hz with the tempo: key → target. */
 export const SYNC_RATES: Record<string, string> = {
   tremolosync: "tremolo",
   lpsync: "lprate",
@@ -178,3 +114,39 @@ export const SYNC_RATES: Record<string, string> = {
   wtsync: "wtrate",
   warpsync: "warprate",
 };
+
+/**
+ * The voice parameters the engine reads from an event's `p`, by name (the table in
+ * native/src/v2/controls.rs; tests/controls.test.ts keeps the two lists equal).
+ */
+export const VOICE_CONTROLS: ReadonlySet<string> = new Set(
+  `
+gain velocity postgain amp attack decay sustain release hold compressor compressorRatio
+compressorKnee compressorAttack compressorRelease transient freq unison detune spread pw
+pwrate pwsweep noise density partials phases byteBeatExpression byteBeatStartTime speed
+accelerate penv pattack pdecay psustain prelease pcurve panchor vib vibmod stretch zrand
+curve slide deltaSlide zmod zcrush zdelay pitchJump pitchJumpTime lfo znoise zzfx wt
+wtphaserand warp warpmode wtenv wtattack wtdecay wtsustain wtrelease wtrate wtdepth wtshape
+wtskew wtdc warpenv warpattack warpdecay warpsustain warprelease warprate warpdepth
+warpshape warpskew warpdc lpf lpq hpf hpq bpf bpq ftype drive
+fanchor lpenv lpattack lpdecay lpsustain lprelease hpenv hpattack hpdecay hpsustain
+hprelease bpenv bpattack bpdecay bpsustain bprelease lprate lpdepth lpdepthfrequency lpshape
+lpskew lpdc hprate hpdepth hpdepthfrequency hpshape hpskew hpdc bprate bpdepth
+bpdepthfrequency bpshape bpskew bpdc vowel djf lbrick hbrick crush coarse shape shapevol
+distort distortvol distorttype triode krush kcutoff squiz waveloss mode octer octersub
+octersubsub phaserrate phaserdepth phasercenter phasersweep tremolo tremolodepth
+tremoloskew tremolophase tremoloshape ring ringf ringdf fshift fshiftnote fshiftphase
+chorus leslie lrate lsize comb fmi fmh fmattack fmdecay fmsustain fmrelease fmenv fmwave
+begin end loop loopBegin loopEnd cut dry delay room duckbus duckdepth duckattack duckonset
+pan
+`
+    .trim()
+    .split(/\s+/),
+);
+
+/** Every parameter a part may set: the engine's, and the ones the compiler reads. */
+export const KNOWN_CONTROLS: ReadonlySet<string> = new Set([
+  ...VOICE_CONTROLS,
+  ...CONSUMED,
+  ...Object.keys(SYNC_RATES),
+]);

@@ -32,7 +32,7 @@ const DEPTH = 2,
   // Layers and floor rows run on past the square as fading lines.
   TAIL = 0.9,
   // Layers ease down to the floor over this many points at each end, so they
-  // meet their tails flat, like the ridgelines of the reference.
+  // meet their tails flat, like ridgelines.
   EDGE = 4;
 const edge = (c: number) => {
   const t = Math.min(1, Math.min(c, COLS - 1 - c) / EDGE);
@@ -44,7 +44,7 @@ const EXT = Math.round(TAIL / (2 / (COLS - 1))),
   SPAN = COLS + 2 * EXT;
 // History kept for the waves behind the square, in layers.
 const HISTORY = ROWS * 6;
-const ink = (alpha: number) => `rgb(232 233 236 / ${alpha.toFixed(3)})`;
+const ink = (alpha: number) => `rgb(209 246 233 / ${alpha.toFixed(3)})`;
 const HZ_MARKS = [63, 250, 1000, 4000];
 const PITCH_MARKS = ["C1", "C3", "C5"];
 
@@ -409,7 +409,10 @@ export class Visualizer {
       if (front) {
         ctx.strokeStyle = gradient;
         ctx.lineWidth = 2;
+        ctx.shadowColor = "#42D99B99";
+        ctx.shadowBlur = 5;
         ctx.stroke(path);
+        ctx.shadowBlur = 0;
       } else {
         ctx.strokeStyle = gradient;
         ctx.lineWidth = beyond ? 1 : 1.15;

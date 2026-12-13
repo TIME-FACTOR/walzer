@@ -57,7 +57,7 @@ import {
   searchKeymap,
 } from "@codemirror/search";
 import { tags as t } from "@lezer/highlight";
-import { loadHelp, patternHelp, stringContext } from "./pattern-help.ts";
+import { loadHelp, notationHelp, stringContext } from "./notation-help.ts";
 import { miniTokens } from "./mini-tokens.ts";
 
 /* ---------- Syntax colors: JavaScript structure ---------- */
@@ -89,7 +89,7 @@ const highlight = HighlightStyle.define([
   { tag: t.invalid, color: "var(--danger)" },
 ]);
 
-/* ---------- Mini-notation colors inside pattern strings ---------- */
+/* ---------- Notation colors inside strings ---------- */
 
 const marks = {
   rest: Decoration.mark({ class: "mn-rest" }),
@@ -103,9 +103,12 @@ const marks = {
   bar: Decoration.mark({ class: "mn-bar" }),
   span: Decoration.mark({ class: "mn-span" }),
 };
-const rangeBody =
-  /^\s*\d+(?:\.\d+)?-\d+(?:\.\d+)?(?:[\s,]+\d+(?:\.\d+)?-\d+(?:\.\d+)?)*\s*$/;
-const SOUND_USES = new Set(["s", "sound", "bank"]);
+/** A bar number as .during() reads it: 4, 4.5 or .5. */
+const BAR = String.raw`(?:\d+(?:\.\d+)?|\.\d+)`;
+const rangeBody = new RegExp(
+  String.raw`^\s*${BAR}-${BAR}(?:[\s,]+${BAR}-${BAR})*\s*$`,
+);
+const SOUND_USES = new Set(["sound", "bank"]);
 
 function miniNotation(view: EditorView): DecorationSet {
   const builder = new RangeSetBuilder<Decoration>();
@@ -119,13 +122,13 @@ function miniNotation(view: EditorView): DecorationSet {
         const start = node.from + 1,
           body = state.doc.sliceString(start, node.to - 1);
         if (body.includes("${")) return;
-        // Only strings the syntax shows to be patterns: arguments of calls, strings a
+        // Only strings the syntax shows to be notation: arguments of calls, strings a
         // method is called on, and constants used as either.
         const site = stringContext(state, node.node);
         if (!site) return;
         if (site.use === "during") {
           if (!rangeBody.test(body)) return;
-          for (const match of body.matchAll(/\d+(?:\.\d+)?|-/g)) {
+          for (const match of body.matchAll(new RegExp(`${BAR}|-`, "g"))) {
             const at = start + match.index!;
             builder.add(
               at,
@@ -155,7 +158,6 @@ function miniNotation(view: EditorView): DecorationSet {
               break;
             case "layer":
             case "choice":
-            case "group":
               builder.add(at, end, marks.group);
               break;
             case "atom": {
@@ -234,9 +236,45 @@ const miniNotationPlugin = ViewPlugin.fromClass(
 
 /* ---------- Track colors: each track's own code in its lane hue ---------- */
 
+const labelMode = StateEffect.define<boolean>();
+class TrackName extends WidgetType {
+  constructor(readonly name: string) {
+    super();
+  }
+  toDOM() {
+    const tag = document.createElement("span");
+    tag.className = "track-tag";
+    tag.textContent = this.name + ": ";
+    return tag;
+  }
+}
+// Keep the executable module specifier and source offsets intact for copy, export and Producer.
+class BuiltInModule extends WidgetType {
+  toDOM() {
+    const node = document.createElement("span");
+    node.className = "built-in";
+    node.textContent = "built-in library";
+    return node;
+  }
+}
 const setTrackColors = StateEffect.define<Record<string, string>>();
-function trackMarks(doc: string, colors: Record<string, string>) {
+function trackMarks(
+  doc: string,
+  colors: Record<string, string>,
+  labels: boolean,
+) {
   const ranges = [];
+  for (const match of doc.matchAll(
+    /^import [^;\n]+ from (["']walzerjs["'])/gm,
+  )) {
+    const end = match.index! + match[0].length;
+    ranges.push(
+      Decoration.replace({ widget: new BuiltInModule() }).range(
+        end - match[1]!.length,
+        end,
+      ),
+    );
+  }
   for (const [name, spans] of trackRanges(doc)) {
     const color = colors[name];
     if (!color) continue;
@@ -244,21 +282,41 @@ function trackMarks(doc: string, colors: Record<string, string>) {
       class: "cm-track",
       attributes: { style: `--track: ${color}` },
     });
-    for (const [from, to] of spans) ranges.push(mark.range(from, to));
+    for (const [from, to] of spans) {
+      ranges.push(mark.range(from, to));
+      const prefix =
+        labels && /^const[ \t]+[\w$]+[ \t]*=[ \t]*/.exec(doc.slice(from, to));
+      if (prefix)
+        ranges.push(
+          Decoration.replace({ widget: new TrackName(name) }).range(
+            from,
+            from + prefix[0].length,
+          ),
+        );
+    }
   }
   return Decoration.set(ranges, true);
 }
 const trackField = StateField.define<{
+  labels: boolean;
   colors: Record<string, string>;
   decorations: DecorationSet;
 }>({
-  create: () => ({ colors: {}, decorations: Decoration.none }),
+  create: () => ({ labels: false, colors: {}, decorations: Decoration.none }),
   update(value, tr) {
+    let labels = value.labels;
+    for (const effect of tr.effects)
+      if (effect.is(labelMode)) labels = effect.value;
     let colors = value.colors;
     for (const effect of tr.effects)
       if (effect.is(setTrackColors)) colors = effect.value;
-    if (colors === value.colors && !tr.docChanged) return value;
-    return { colors, decorations: trackMarks(tr.state.doc.toString(), colors) };
+    if (labels === value.labels && colors === value.colors && !tr.docChanged)
+      return value;
+    return {
+      labels,
+      colors,
+      decorations: trackMarks(tr.state.doc.toString(), colors, labels),
+    };
   },
   // Lowest precedence makes this the outermost span, wrapping the syntax and mini-notation
   // spans, so their color variables can be redefined from the track (.cm-track in style.css).
@@ -363,11 +421,12 @@ const liveField = StateField.define<LiveState>({
 const songKeys = [
   "title",
   "bpm",
-  "cpm",
   "bars",
   "seed",
   "loop",
   "tail",
+  "polyphony",
+  "each",
   "master",
 ].map((label): Completion => ({
   label,
@@ -378,11 +437,10 @@ const constKeyword: Completion = {
   label: "const",
   type: "keyword",
   detail: 'changes = "<Am7 D7>"',
-  info: "Name a pattern or a progression once, then use it in several tracks.",
+  info: "Name a part or a progression once, then use it in several tracks.",
   apply: "const ",
 };
 const declared = /^[ \t]*(?:const|let)\s+([A-Za-z_$][\w$]*)\s*=/gm;
-const labeled = /^[ \t]*([A-Za-z_$][\w$]*)\s*:(?!:)/gm;
 
 // String context comes from the line text, so it also works while a quote is unclosed.
 const jsString = /(?:\.|\b)([A-Za-z_$][\w$]*)\(\s*["'`]([^"'`]*)$/;
@@ -402,9 +460,9 @@ async function dslCompletion(
     const word = context.matchBefore(/[\w#^-]*$/);
     const from = word ? word.from : context.pos;
     const valid = /^[\w#^-]*$/;
-    const use = help.controlHelp(call)?.canonical ?? call;
+    const use = call;
     const optIns = help.documentOptIns(state.doc.toString());
-    if (use === "s")
+    if (use === "sound")
       return {
         from,
         options: help.soundOptions(lists, optIns),
@@ -416,8 +474,8 @@ async function dslCompletion(
     }
     if (use === "scale" && /:[\w ]*$/.test(inner))
       return { from, options: lists.scales, validFor: /^[\w ]*$/ };
-    if (use === "chord" || use === "rootNotes") {
-      // A quality after the root letter: "C" then m7, ^7, …
+    if (use === "chord") {
+      // A quality after the root letter: "C" then m7, maj7, …
       const root = /[A-G][#b]?([\w#^-]*)$/.exec(inner);
       if (!root) return null;
       return {
@@ -426,9 +484,9 @@ async function dslCompletion(
         validFor: valid,
       };
     }
-    if (use === "dictionary" || call === "dict")
-      return { from, options: lists.dictionaries, validFor: valid };
     if (use === "mode") return { from, options: lists.modes, validFor: valid };
+    if (use === "voicing")
+      return { from, options: lists.voicings, validFor: valid };
     if (use === "vowel")
       return { from, options: lists.vowels, validFor: valid };
     return null;
@@ -456,11 +514,6 @@ async function dslCompletion(
     if (!names.has(label!)) {
       names.add(label!);
       own.push({ label: label!, type: "variable", detail: "const" });
-    }
-  for (const [, label] of doc.matchAll(labeled))
-    if (!names.has(label!) && label !== "$") {
-      names.add(label!);
-      own.push({ label: label!, type: "variable", detail: "track" });
     }
   return {
     from,
@@ -568,6 +621,7 @@ interface TrackedSnapshot extends SourceSnapshot {
 export interface EditorHandle {
   view: EditorView;
   text(): string;
+  labels(value: boolean): void;
   setText(text: string): void;
   /**
    * Apply edits as one undoable change without taking focus; arrangement edits are
@@ -633,7 +687,7 @@ export function createEditor(
     // Lower precedence: nested inside the JS string highlight, so its colors win.
     Prec.low(miniNotationPlugin),
     autocompletion({ override: [dslCompletion], icons: false }),
-    patternHelp,
+    notationHelp,
     tooltips({ parent: document.body }),
     EditorState.tabSize.of(2),
     Prec.highest(
@@ -682,6 +736,7 @@ export function createEditor(
   });
   return {
     view,
+    labels: (value: boolean) => view.dispatch({ effects: labelMode.of(value) }),
     text: () => view.state.doc.toString(),
     // A fresh state per example: no undo back into the previous composition.
     setText(text) {
