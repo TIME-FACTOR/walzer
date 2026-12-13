@@ -5,7 +5,7 @@ import { open } from "./helpers.ts";
 test("Studio inventory, local theme and code controls", async ({ page }) => {
   await open(page);
   for (const id of [
-    "room",
+    "rooms",
     "open-library",
     "open-credits",
     "export-score",
@@ -27,6 +27,9 @@ test("Studio inventory, local theme and code controls", async ({ page }) => {
     "roll",
   ])
     await expect(page.locator("#" + id)).toBeAttached();
+  // The window switcher only appears inside AGENT DAW, where /v1/open exists.
+  await expect(page.locator("#rooms")).toBeHidden();
+  await expect(page.locator("#rooms button")).toHaveCount(3);
   await expect(page.getByLabel("Keyboard shortcuts").first()).toBeVisible();
   await expect(page.getByLabel("Source on GitHub")).toBeVisible();
   await expect(page.locator(".brand")).toHaveText("SOUNDSCRYPT");

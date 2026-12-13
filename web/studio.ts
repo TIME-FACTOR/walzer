@@ -30,30 +30,29 @@ export function bindStudio() {
   }
   local();
   media.addEventListener("change", local);
-  const studio = document.querySelector<HTMLSelectElement>("#room")!;
+  if (import.meta.env.BASE_URL !== "/soundscrypt/") return;
+  // Inside AGENT DAW: the switcher asks the host to bring the chosen window forward.
+  const rooms = document.querySelector<HTMLElement>("#rooms")!;
   const status = document.querySelector<HTMLElement>("#room-status")!;
-  studio.onchange = async () => {
-    const target = studio.value;
-    studio.value = "soundscrypt";
-    if (target === "soundscrypt") return;
-    if (target === "daw") {
-      if (window.opener) window.opener.focus();
-      else status.textContent = "Switch to AGENT DAW using the window menu.";
-      return;
-    }
+  rooms.hidden = false;
+  rooms.addEventListener("click", async (event) => {
+    const button = (event.target as HTMLElement).closest<HTMLButtonElement>(
+      "button[data-room]",
+    );
+    const target = button?.dataset.room;
+    if (!target || target === "soundscrypt") return;
     try {
-      const response = await fetch("/v1/" + target + "/command?autoOpen=true", {
+      const response = await fetch("/v1/open", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "batch", commands: [] }),
+        body: JSON.stringify({ target }),
       });
-      if (!response.ok) throw Error();
+      if (!response.ok) throw Error(String(response.status));
       status.textContent = "";
     } catch {
-      status.textContent = "Open this window from AGENT DAW.";
+      status.textContent = "AGENT DAW did not answer. Try again in a moment.";
     }
-  };
-  if (import.meta.env.BASE_URL !== "/soundscrypt/") return;
+  });
   void fetch("/v1/theme")
     .then((r) => r.json())
     .then(theme)

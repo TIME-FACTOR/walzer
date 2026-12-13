@@ -59,11 +59,11 @@ app.innerHTML = `
   <div class="shell">
   <header class="topbar a-head">
     <a class="brand a-mark" href="${import.meta.env.BASE_URL}" aria-label="SoundScrypt, reload">SOUNDSCRYPT</a>
-    <select aria-label="Studio window" id="room">
-      <option value="daw">AGENT DAW</option>
-      <option selected value="soundscrypt">SoundScrypt</option>
-      <option value="rack">Agent Rack</option>
-    </select>
+    <nav class="rooms" id="rooms" aria-label="Studio windows" hidden>
+      <button type="button" data-room="daw">AGENT DAW</button>
+      <button type="button" data-room="soundscrypt" aria-current="page">SoundScrypt</button>
+      <button type="button" data-room="agent-rack">Agent Rack</button>
+    </nav>
     <span id="room-status" role="status"></span>
     <div class="a-status"><i class="a-led"></i>
     <button id="open-library" class="library-button" aria-haspopup="dialog" aria-controls="library" aria-keyshortcuts="O" title="Compositions (O)">
@@ -90,7 +90,7 @@ app.innerHTML = `
         </div>
       </details>
       <button id="open-credits" class="header-link" type="button" aria-haspopup="dialog" aria-controls="credits" aria-label="Credits" title="Credits">${icons.credits}<span class="summary-text">Credits</span></button>
-      <a class="header-link" href="https://github.com/DominikScholz/walzer" target="_blank" rel="noreferrer" aria-label="Source on GitHub" title="GitHub">${icons.github}<span class="summary-text">GitHub</span></a>
+      <a class="header-link" href="https://github.com/TIME-FACTOR/walzer" target="_blank" rel="noreferrer" aria-label="Source on GitHub" title="GitHub">${icons.github}<span class="summary-text">GitHub</span></a>
       <div class="exports" role="group" aria-label="Export">
         <button id="export-wav" class="text-button export" aria-label="Export WAV" title="Export WAV">${icons.download}<span>WAV</span></button>
         <button id="export-score" class="text-button export" aria-label="Export JSON" title="Export JSON">${icons.download}<span>JSON</span></button>
