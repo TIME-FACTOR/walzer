@@ -341,6 +341,12 @@ const webDeps = deps.filter((dep) => dep.web && !dep.file);
 web += `\nSOFTWARE\nThe engine (Rust, compiled to WebAssembly) and the editor use these ${webDeps.length} libraries.\n`;
 web += dependencyNotices(webDeps);
 
+for (const family of ["exo-2", "geist", "geist-mono", "michroma"]) {
+  const ofl = await readFile(`web/fonts/${family}-OFL.txt`, "utf8");
+  const section = `\nLOCAL TYPEFACE — ${family} (Fontsource)\n${ofl}\n`;
+  web += section;
+  notices += section;
+}
 await mkdir("docs", { recursive: true });
 // Normalize line endings/spacing only; retain all upstream license wording.
 notices =

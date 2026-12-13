@@ -236,9 +236,45 @@ const miniNotationPlugin = ViewPlugin.fromClass(
 
 /* ---------- Track colors: each track's own code in its lane hue ---------- */
 
+const labelMode = StateEffect.define<boolean>();
+class TrackName extends WidgetType {
+  constructor(readonly name: string) {
+    super();
+  }
+  toDOM() {
+    const tag = document.createElement("span");
+    tag.className = "track-tag";
+    tag.textContent = this.name + ": ";
+    return tag;
+  }
+}
+// Keep the executable module specifier and source offsets intact for copy, export and Producer.
+class BuiltInModule extends WidgetType {
+  toDOM() {
+    const node = document.createElement("span");
+    node.className = "built-in";
+    node.textContent = "built-in library";
+    return node;
+  }
+}
 const setTrackColors = StateEffect.define<Record<string, string>>();
-function trackMarks(doc: string, colors: Record<string, string>) {
+function trackMarks(
+  doc: string,
+  colors: Record<string, string>,
+  labels: boolean,
+) {
   const ranges = [];
+  for (const match of doc.matchAll(
+    /^import [^;\n]+ from (["']walzerjs["'])/gm,
+  )) {
+    const end = match.index! + match[0].length;
+    ranges.push(
+      Decoration.replace({ widget: new BuiltInModule() }).range(
+        end - match[1]!.length,
+        end,
+      ),
+    );
+  }
   for (const [name, spans] of trackRanges(doc)) {
     const color = colors[name];
     if (!color) continue;
@@ -246,21 +282,41 @@ function trackMarks(doc: string, colors: Record<string, string>) {
       class: "cm-track",
       attributes: { style: `--track: ${color}` },
     });
-    for (const [from, to] of spans) ranges.push(mark.range(from, to));
+    for (const [from, to] of spans) {
+      ranges.push(mark.range(from, to));
+      const prefix =
+        labels && /^const[ \t]+[\w$]+[ \t]*=[ \t]*/.exec(doc.slice(from, to));
+      if (prefix)
+        ranges.push(
+          Decoration.replace({ widget: new TrackName(name) }).range(
+            from,
+            from + prefix[0].length,
+          ),
+        );
+    }
   }
   return Decoration.set(ranges, true);
 }
 const trackField = StateField.define<{
+  labels: boolean;
   colors: Record<string, string>;
   decorations: DecorationSet;
 }>({
-  create: () => ({ colors: {}, decorations: Decoration.none }),
+  create: () => ({ labels: false, colors: {}, decorations: Decoration.none }),
   update(value, tr) {
+    let labels = value.labels;
+    for (const effect of tr.effects)
+      if (effect.is(labelMode)) labels = effect.value;
     let colors = value.colors;
     for (const effect of tr.effects)
       if (effect.is(setTrackColors)) colors = effect.value;
-    if (colors === value.colors && !tr.docChanged) return value;
-    return { colors, decorations: trackMarks(tr.state.doc.toString(), colors) };
+    if (labels === value.labels && colors === value.colors && !tr.docChanged)
+      return value;
+    return {
+      labels,
+      colors,
+      decorations: trackMarks(tr.state.doc.toString(), colors, labels),
+    };
   },
   // Lowest precedence makes this the outermost span, wrapping the syntax and mini-notation
   // spans, so their color variables can be redefined from the track (.cm-track in style.css).
@@ -565,6 +621,7 @@ interface TrackedSnapshot extends SourceSnapshot {
 export interface EditorHandle {
   view: EditorView;
   text(): string;
+  labels(value: boolean): void;
   setText(text: string): void;
   /**
    * Apply edits as one undoable change without taking focus; arrangement edits are
@@ -679,6 +736,7 @@ export function createEditor(
   });
   return {
     view,
+    labels: (value: boolean) => view.dispatch({ effects: labelMode.of(value) }),
     text: () => view.state.doc.toString(),
     // A fresh state per example: no undo back into the previous composition.
     setText(text) {

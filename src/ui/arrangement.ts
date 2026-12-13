@@ -321,7 +321,7 @@ export class Arrangement {
     led.className = "lane-led";
     led.setAttribute("aria-hidden", "true");
     const label = document.createElement("span");
-    label.className = "lane-name";
+    label.className = "lane-name track-name";
     label.textContent = name;
     const number = document.createElement("span");
     number.className = "lane-number";
@@ -360,7 +360,7 @@ export class Arrangement {
     mix.className = "lane-mix";
     const gain = document.createElement("input");
     gain.type = "range";
-    gain.className = "lane-gain";
+    gain.className = "lane-gain a-fader";
     gain.min = "0";
     gain.max = "100";
     gain.step = "any";
