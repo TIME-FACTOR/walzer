@@ -1,5 +1,6 @@
 // [impl->req~ao-dec-1237~1]
 import type { SongView } from "../src/ui/view.ts";
+import { FINISHES } from "./finishes.ts";
 
 export function trackColor(view: SongView, index: number): string {
   const name = view.tracks[index]!.name.toLowerCase();
@@ -22,11 +23,60 @@ export function bindStudio() {
   function local() {
     if (!followsHost) root.dataset.theme = media.matches ? "light" : "dark";
   }
-  function theme(value: { kind?: string }) {
+  // A finish theme in AGENT DAW (Walnut Atelier, Verdigris …) sets the whole palette; any other theme
+  // only sets light or dark, as before.
+  const tokens = [
+    "canvas",
+    "inset",
+    "card",
+    "raised",
+    "ink",
+    "secondary",
+    "rule",
+    "blue",
+    "edge",
+    "wash",
+    "audio",
+    "pitch",
+    "gate",
+    "cv",
+    "aux",
+    "trigger",
+  ];
+  function finish(id?: string) {
+    const f = id ? FINISHES[id] : undefined;
+    if (!f) {
+      for (const t of tokens) root.style.removeProperty("--a-" + t);
+      return;
+    }
+    const s = f.signal;
+    const values: Record<string, string> = {
+      canvas: f.canvas,
+      inset: f.inset,
+      card: f.surface,
+      raised: f.raised,
+      ink: f.ink,
+      secondary: f.secondary,
+      rule: f.rule,
+      blue: f.accent,
+      edge: f.accent,
+      wash: `color-mix(in srgb, ${f.accent} 24%, ${f.surface})`,
+      audio: s.audio,
+      pitch: s.pitch,
+      gate: s.gate,
+      cv: s.cv,
+      aux: s.aux,
+      trigger: s.accent,
+    };
+    for (const t of tokens) root.style.setProperty("--a-" + t, values[t]!);
+    root.dataset.theme = f.kind;
+  }
+  function theme(value: { id?: string; kind?: string }) {
     if (value.kind === "dark" || value.kind === "light") {
       followsHost = true;
       root.dataset.theme = value.kind;
     }
+    finish(value.id);
   }
   local();
   media.addEventListener("change", local);
