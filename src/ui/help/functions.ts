@@ -30,6 +30,7 @@ const SECTIONS: [string, Form, string][] = [
     `
 note | ("c3 e3 [g3 c4]") | A part of pitches: note names (c4 is middle C, f#3, bb2) or MIDI numbers, one round of the string per bar; .sound() names what plays them.
 sound | ("kick ~ snare ~") | A part of sounds by name, one per step: drums and other samples that need no pitch; "hh:3" is variant 3 of a set.
+rom | ("a1-electro-dmx-cc0", "0 ~ 1 ~") | A chip from Chip Vault, played by the numbers of its slices; .speed() clocks it, .crush() bends it. Chips need AGENT DAW.
 degree | ("0 2 4") | A part of scale degrees, 0 the root; .scale("C4:minor") names the scale (C4:major without it).
 chord | ("<Dm7 G7 Cmaj7>") | A part of chord symbols, played in root position; .voicing() spreads them into a full voicing.
 stack | (a, b, …) | Several parts as one track, playing together. With notation items instead, the items at the same time, like "[a, b]".

@@ -7,6 +7,7 @@ import { Part, layer } from "./part.ts";
 export { song } from "./song.ts";
 export { samples } from "./samples.ts";
 export { sound, note, degree, chord } from "./part.ts";
+export { rom } from "./rom.ts";
 export { seq, cat, weight, rest } from "./builders.ts";
 export { euclid } from "./notation.ts";
 export { sine, saw, tri, square, rand, perlin, curve } from "./signal.ts";

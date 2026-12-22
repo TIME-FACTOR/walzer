@@ -35,6 +35,7 @@ test("plays, stops and exports one loop plus its tail as WAV, and the score as J
   await expect.poll(() => peak(page)).toBeLessThan(0.0001);
 
   const downloaded = page.waitForEvent("download");
+  await page.locator("#export-menu summary").click();
   await page.locator("#export-wav").click();
   const download = await downloaded;
   const path = "artifacts/browser/export.wav";
@@ -56,9 +57,10 @@ test("plays, stops and exports one loop plus its tail as WAV, and the score as J
   }
   expect(loud).toBeGreaterThan(1000);
   expect(tail).toBeGreaterThan(50);
-  await expect(page.locator("#status")).toContainText("WAV ready");
+  await expect(page.locator("#status")).toContainText("WAV saved");
 
   const json = page.waitForEvent("download");
+  await page.locator("#export-menu summary").click();
   await page.locator("#export-score").click();
   const file = await json;
   await file.saveAs("artifacts/browser/score.json");

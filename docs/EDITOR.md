@@ -4,7 +4,12 @@
 
 The code pane sits on the left. Beside it, the tape-deck transport and an isometric pitch/spectrum display share the top row, with the track timeline below them (on medium screens, code and tracks sit side by side above the transport; phones stack them).
 
-- **Compositions and reference:** Open the modal from the top bar (or press **O**). Each example song is listed once with version buttons (**Fable**, **Neon**, **Astra**); clicking the song title picks a version at random. Arrow keys move across versions and songs. Beside the list, a short reference shows the syntax of a song.
+- **Songs:** the song button or **O** opens the sleeves; one press plays.
+- **What if:** choose a part under the wheel; each button writes one method into it and lights the words. Pressing it again takes them off.
+- **Your first beat:** seven steps from a kick to an arrangement, written into the editor while it plays.
+- **Sounds:** hear and add every bundled sound; dropped files are kept in this browser's storage and played by name.
+- **Guide:** how to read a line, with every example playable, the keys, and what to check when nothing is heard.
+- **Producer:** a host can drive the window through `window.SoundScrypt` ([web/producer.ts](../web/producer.ts)).
 - **Transport and intensity:** The reels turn with playback, the clock shows the position in the loop, and the counter tracks passes. The intensity slider marks where the intensity groups of `song()` enter, responds to arrow keys / Page Up / Page Down / Home / End, and resets to 70% on double-click.
 - **Shortcuts:** **Ctrl/Cmd+Enter** plays or restarts, **Ctrl/Cmd+.** stops, **Space** pauses/resumes outside the code pane, **Left/Right** jumps by a bar, and **Home** returns to bar 0.
 - **Seeking:** Click the ruler or empty space in the timeline to move the playhead. Held notes at the target (including notes ringing across the loop wrap) are picked up partway through, and echoes/reverb from earlier notes are warmed up in the background.

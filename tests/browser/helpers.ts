@@ -65,6 +65,17 @@ export const loop = async (page: Page) =>
 /** Opens the editor and waits until the start-up compile has reported. */
 export async function open(page: Page, errors?: string[]) {
   if (errors) page.on("pageerror", (error) => errors.push(error.message));
+  // Songs greets a first visit; these tests start in the studio.
+  await page.addInitScript(() => {
+    // The compiler's sandbox frame has no storage.
+    if (window.origin === "null") return;
+    localStorage.setItem("walzer:all-code", "1");
+    if (!localStorage.getItem("walzer:session"))
+      localStorage.setItem(
+        "walzer:session",
+        JSON.stringify({ exampleId: "night-drive" }),
+      );
+  });
   await page.goto("./");
   await expect(page.locator("#compile-state")).toHaveAttribute(
     "data-state",

@@ -1029,6 +1029,7 @@ test("the language and the library: verbose names only", () => {
     "perlin",
     "rand",
     "rest",
+    "rom",
     "samples",
     "saw",
     "seq",

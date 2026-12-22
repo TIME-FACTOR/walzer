@@ -12,6 +12,13 @@ renamed parameter in `.set()`.
 
 ### Added
 
+- **A studio that opens on sound.** Songs (eight new ones, no model versions), a beat wheel,
+  "What if" buttons that write one method into a part, a guided first beat, a browser for
+  every bundled sound and the artist's own files, and a guide whose examples play.
+- **`window.SoundScrypt`** for a host's agent: write and check code, add parts, run a "What
+  if", read the language reference. Every answer reports what really compiled.
+- **The engine is built before Play**, so Play no longer waits for it.
+
 - **AIFF samples.** `samples()` can load AIFF and AIFF-C files (integer PCM, `sowt` and
   float), decoded by Walzer itself, so they play in every browser and in `npm run render`.
 - **The engine is on crates.io as [`walzer`](https://crates.io/crates/walzer).** The Rust

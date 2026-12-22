@@ -17,24 +17,15 @@ const EXPECTED: Record<
   string,
   { bars: number; bpm: number; events: [number, number]; once?: true }
 > = {
-  "dahoam-fable.music.js": { bars: 16, bpm: 108, events: [540, 820] },
-  "dahoam-astra.music.js": { bars: 16, bpm: 108, events: [290, 440] },
-  "dahoam-neon.music.js": { bars: 16, bpm: 106, events: [570, 870] },
-  "kanal-fable.music.js": { bars: 24, bpm: 104, events: [870, 1320] },
-  "kanal-astra.music.js": { bars: 16, bpm: 104, events: [400, 605] },
-  "kanal-neon.music.js": { bars: 16, bpm: 94, events: [720, 1090] },
-  "krampus-fable.music.js": { bars: 24, bpm: 150, events: [820, 1250] },
-  "krampus-astra.music.js": { bars: 16, bpm: 150, events: [285, 435] },
-  "krampus-neon.music.js": { bars: 32, bpm: 150, events: [860, 1300] },
-  "melange-fable.music.js": { bars: 16, bpm: 126, events: [1290, 1940] },
-  "melange-astra.music.js": { bars: 16, bpm: 126, events: [640, 965] },
-  "melange-neon.music.js": { bars: 24, bpm: 128, events: [1670, 2510] },
-  "servus-fable.music.js": { bars: 8, bpm: 64, events: [70, 110], once: true },
-  "servus-astra.music.js": { bars: 8, bpm: 100, events: [20, 30], once: true },
-  "servus-neon.music.js": { bars: 8, bpm: 80, events: [110, 180], once: true },
-  "wolkerl-fable.music.js": { bars: 16, bpm: 148, events: [720, 1090] },
-  "wolkerl-astra.music.js": { bars: 16, bpm: 146, events: [460, 690] },
-  "wolkerl-neon.music.js": { bars: 16, bpm: 140, events: [640, 970] },
+  "concrete.music.js": { bars: 16, bpm: 140, events: [340, 510] },
+  "first-beat.music.js": { bars: 4, bpm: 120, events: [16, 16] },
+  "first-light.music.js": { bars: 16, bpm: 72, events: [70, 115] },
+  "golden-hour.music.js": { bars: 16, bpm: 112, events: [450, 690] },
+  "night-drive.music.js": { bars: 16, bpm: 104, events: [400, 620] },
+  "rainy-tape.music.js": { bars: 12, bpm: 76, events: [310, 480] },
+  "rooftop.music.js": { bars: 16, bpm: 122, events: [700, 1070] },
+  "undercurrent.music.js": { bars: 16, bpm: 172, events: [440, 690] },
+  "warehouse.music.js": { bars: 16, bpm: 134, events: [620, 940] },
 };
 
 const files = readdirSync("examples")

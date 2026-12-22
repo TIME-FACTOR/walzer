@@ -86,7 +86,7 @@ Hover a string in the editor to see what each bar plays.
 
 ## Parts
 
-Four functions start a part from notation, and `stack()` joins parts:
+Five functions start a part from notation, and `stack()` joins parts:
 
 | Function                  | Does                                                                                 |
 | ------------------------- | ------------------------------------------------------------------------------------ |
@@ -94,6 +94,7 @@ Four functions start a part from notation, and `stack()` joins parts:
 | `sound("kick ~ snare ~")` | sounds by name: drums and other samples that need no pitch                           |
 | `degree("0 2 4")`         | scale degrees, 0 the root; `.scale("C4:minor")` names the scale (default `C4:major`) |
 | `chord("<Dm7 G7 Cmaj7>")` | chord symbols, in root position; `.voicing()` spreads them into a full voicing       |
+| `rom("chip-id", "0 ~ 1")` | a chip from AGENT DAW's Chip Vault, played by the numbers of its slices              |
 | `stack(a, b, …)`          | several parts as one track                                                           |
 
 A part is never changed: every method returns a new one, so a part can be kept in a constant

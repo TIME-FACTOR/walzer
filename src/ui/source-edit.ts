@@ -58,6 +58,8 @@ class Source {
   private declarations = new Map<string, SyntaxNode>();
   private uses = new Map<string, number>();
   readonly definitions: Definition[] = [];
+  /** The object that lists the song's tracks. */
+  tracks: SyntaxNode | undefined;
 
   constructor(readonly text: string) {
     const tree = parser.parse(text);
@@ -101,6 +103,7 @@ class Source {
     const list = song.getChild("ArgList");
     const tracks = list && this.constant(args(list)[1]);
     if (tracks?.name !== "ObjectExpression") return;
+    this.tracks = tracks;
     const walk = (object: SyntaxNode) => {
       for (const property of object.getChildren("Property")) {
         const key = property.firstChild!,
@@ -471,4 +474,91 @@ export function barRanges(ranges: string): BarWindow[] {
     else merged.push([from, to]);
   }
   return merged;
+}
+
+/** Where `.name(args)` is written on the track itself, dot included; the last one counts. */
+function ownCall(code: Source, site: Site, call: string) {
+  const [, name, given] = /^(\w+)\((.*)\)$/s.exec(call) ?? [];
+  if (!name) throw new Error(`"${call}" is not a method call.`);
+  const tight = (text: string) => text.replace(/\s+/g, "");
+  const found = site.calls.find(
+    (c) =>
+      !c.inherited &&
+      c.name === name &&
+      tight(code.slice(c.args).slice(1, -1)) === tight(given!),
+  );
+  if (!found) return;
+  // The dot sits before the method's name, after the previous call and any line break.
+  const dot = code.text.lastIndexOf(".", found.prop.from);
+  const gap = /\s*$/.exec(code.text.slice(0, dot))![0].length;
+  return { from: dot - gap, to: found.args.to };
+}
+
+/** Whether a track carries exactly this call, such as `fast(2)`. */
+export function hasTrackCall(source: string, name: string, call: string) {
+  try {
+    const code = new Source(source);
+    return !!ownCall(code, code.site(name), call);
+  } catch {
+    return false;
+  }
+}
+
+/** Add `.fast(2)` (or any call) to the end of a track, or take the same call off again. */
+export function toggleTrackCall(
+  source: string,
+  name: string,
+  call: string,
+): SourceChange[] {
+  const code = new Source(source),
+    site = code.site(name),
+    own = ownCall(code, site, call);
+  if (own) return [{ ...own, insert: "" }];
+  return [{ from: site.end, to: site.end, insert: `${site.prefix}.${call}` }];
+}
+
+/** A name no track or constant uses yet: `hats`, then `hats2`, … */
+export function freeName(source: string, wish: string): string {
+  const base = wish.replace(/[^A-Za-z0-9_$]/g, "") || "part";
+  const start = /^\d/.test(base) ? `_${base}` : base;
+  const taken = (name: string) =>
+    new RegExp(`(^|[^\\w$.])${name.replace(/\$/g, "\\$")}(?![\\w$])`).test(
+      source.replace(/\/\/.*$/gm, "").replace(/"[^"]*"|`[^`]*`/g, '""'),
+    );
+  let name = start;
+  for (let n = 2; taken(name); n++) name = `${start}${n}`;
+  return name;
+}
+
+/** Write a new part above the song and list it in the song, so it plays at every intensity. */
+export function addTrack(
+  source: string,
+  wish: string,
+  expression: string,
+  comment?: string,
+): { name: string; changes: SourceChange[] } {
+  const code = new Source(source);
+  const at = /^export\s+default\b/m.exec(source)?.index;
+  const tracks = code.tracks;
+  if (at === undefined || !tracks)
+    throw new Error(
+      "This song lists its parts in a way only you can edit; add the part in the code.",
+    );
+  const name = freeName(source, wish);
+  const empty = /^\{\s*\}$/.test(source.slice(tracks.from, tracks.to));
+  return {
+    name,
+    changes: [
+      {
+        from: at,
+        to: at,
+        insert: `${comment ? `// ${comment}\n` : ""}const ${name} = ${expression};\n\n`,
+      },
+      {
+        from: tracks.from + 1,
+        to: tracks.from + 1,
+        insert: empty ? ` ${name} ` : ` ${name},`,
+      },
+    ],
+  };
 }

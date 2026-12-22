@@ -13,14 +13,17 @@ How Walzer's example songs are built and mixed. Use this as a starting point whe
 
 ## Example songs
 
-Each example in [`examples/`](../examples/) comes in three versions written from the same brief: **Fable**, **Neon**, and **Astra**. All loop seamlessly except Servus, which plays once and rings out.
+Each song in [`examples/`](../examples/) loops seamlessly, uses only bundled sounds and has one plain sentence above every part.
 
-- **Kanal:** dark 80s analog synth score built on interlocking arpeggios, a pulsing sub and a cold pad, with one slow filter sweep across the loop and half-time drums later. It opens the editor.
-- **Melange:** progressive house, full from bar 0: four-on-the-floor drums, a rolling bass, pumping supersaw stabs and a folky hook building into a drop.
-- **Wolkerl:** future bass with pitched vocal chops leaping by fifths and octaves over shimmering supersaw chords, bells and half-time drums.
-- **Krampus:** hardstyle at 150 bpm whose distorted FM kick drops in pitch onto the chord roots so the kick carries the bass, under an anthemic supersaw lead.
-- **Dahoam:** warm hometown theme for marimba, a soft flute-like synth, concert harp, bouncy bass and light percussion.
-- **Servus:** console boot ident: a dark swell from silence, a deep boom, then glass, bells and choir blooming in a large hall onto a held major chord.
+- **Night Drive:** synthwave; the bass and pad duck under the kick, the pad's filter opens over 16 bars.
+- **Warehouse:** techno; one bass note, a (3,8) stab under a drifting filter, a noise rise into the loop point.
+- **Rooftop:** deep house; rootless ninth chords pushed ahead of the beat, swung hats.
+- **Golden Hour:** amapiano; a pitch-bent sine as log drum, sixteenth shakers.
+- **Undercurrent:** liquid drum and bass; ghost notes, chords that last two bars.
+- **Concrete:** half-time trap; an 808 that is kick and bass at once.
+- **Rainy Tape:** lo-fi; late snare, a wobbling piano, noise as rain.
+- **First Light:** ambient; no drums, `prob()` picks the harp's notes.
+- **My first beat:** where the guided path starts.
 
 ## Practical notes
 

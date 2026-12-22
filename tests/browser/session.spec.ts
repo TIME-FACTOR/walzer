@@ -8,10 +8,9 @@ test("a reload keeps the open song, its unsaved edit and the intensity", async (
 
   // Open a song other than the one the editor starts on.
   await page.locator("#open-library").click();
-  const second = page.locator(".song").nth(1).getByText("Astra");
-  const id = (await second.getAttribute("data-example"))!;
-  await second.click();
-  await expect(page.locator("#filename")).toHaveText(`${id}.music.js`);
+  await page.locator(".sleeve").nth(1).click();
+  await expect(page.locator("#filename")).toHaveText("Warehouse");
+  await page.locator("#stop").click();
 
   await page.locator("#intensity").fill("30");
   await expect(page.locator("#intensity-value")).toHaveText("30%");
@@ -27,7 +26,7 @@ test("a reload keeps the open song, its unsaved edit and the intensity", async (
   );
 
   // The song, the intensity and the unsaved edit all came back, not just the defaults.
-  await expect(page.locator("#filename")).toHaveText(`${id}.music.js`);
+  await expect(page.locator("#filename")).toHaveText("Warehouse");
   await expect(page.locator("#intensity")).toHaveValue("30");
   await expect(page.locator("#intensity-value")).toHaveText("30%");
   await expect(page.locator("#dirty")).toBeVisible();
@@ -41,7 +40,7 @@ test("a reload keeps the open song, its unsaved edit and the intensity", async (
     localStorage.setItem("walzer:session", JSON.stringify(session));
   });
   await page.reload();
-  await expect(page.locator("#filename")).toHaveText(`${id}.music.js`);
+  await expect(page.locator("#filename")).toHaveText("Warehouse");
   await expect(page.locator("#compile-state")).toHaveAttribute(
     "data-state",
     "ok",
