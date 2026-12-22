@@ -12,7 +12,11 @@ self.onmessage = ({ data }) => {
     try {
       if (data.packs) registerSamplePacks(data.packs);
       if (data.maps) registerSampleMaps(data.maps);
-      const result = compileProgram(evaluate(String(data.source)));
+      const program = evaluate(String(data.source));
+      // The artist's own files, by the names they gave them in Sounds.
+      if (data.mine && Object.keys(data.mine).length)
+        program.samples.unshift({ kind: "map", base: "", sounds: data.mine });
+      const result = compileProgram(program);
       const { spans, events } = compactLocations(result.locations);
       port.postMessage({
         score: result.score,

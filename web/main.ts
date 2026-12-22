@@ -1,6 +1,7 @@
 import "./style.css";
 import "./studio.css";
 import "./console.css";
+import "./hud.css";
 import { bindStudio, trackColor } from "./studio.ts";
 import {
   WasmPlayer,
@@ -39,10 +40,24 @@ import {
   trackWindows,
   type SourceChange,
 } from "../src/ui/source-edit.ts";
-import { TapeTransport } from "../src/ui/transport.ts";
-import { examples, exampleById, modelName, songs } from "../src/ui/examples.ts";
+import { examples, exampleById, LESSON, songs } from "../src/ui/examples.ts";
+import { addTrack } from "../src/ui/source-edit.ts";
+import { BeatWheel, sleeve } from "./deck.ts";
+import { GUIDE_TRIES, guideHtml } from "./guide.ts";
+import { Lesson } from "./lesson.ts";
+import {
+  addHostSound,
+  hostSounds,
+  fetchWithMine,
+  isMine,
+  loadMine,
+  mine,
+  mineForCompiler,
+} from "./mine.ts";
+import { LANGUAGE, ProducerStrip, type StudioApi } from "./producer.ts";
+import { shelves, Sounds } from "./sounds.ts";
+import { allMoves, isDrum, moveById, movesFor, WhatIf } from "./whatif.ts";
 import { IntensitySlider } from "../src/ui/intensity.ts";
-import { edgeBlur, scrollBlur } from "../src/ui/blur.ts";
 import { SandboxedCompiler } from "./sandbox.ts";
 import { audioFolder } from "./audio.ts";
 import { icons } from "./icons.ts";
@@ -70,99 +85,60 @@ app.innerHTML = `
       <button type="button" data-room="agent-rack">Agent Rack</button>
     </nav>
     <span id="room-status" role="status"></span>
-    <div class="a-status"><i class="a-led"></i>
-    <button id="open-library" class="library-button" aria-haspopup="dialog" aria-controls="library" aria-keyshortcuts="O" title="Compositions (O)">
-      ${icons.library}
-      <span class="library-current"><span class="library-title" id="library-title">Compositions</span></span>
-      ${icons.caret}
+    <button id="open-library" class="now-playing" aria-haspopup="dialog" aria-controls="library" aria-keyshortcuts="O" title="Songs (O)">
+      <span class="now-label">Song</span><span class="library-title" id="library-title">Songs</span>${icons.caret}
     </button>
-    </div>
     <div class="topbar-actions">
-      <details class="shortcuts">
-        <summary aria-label="Keyboard shortcuts">${icons.shortcuts}<span class="summary-text">Shortcuts</span></summary>
-        <div class="shortcuts-panel" role="group" aria-label="Keyboard shortcuts">
-          <dl>
-            <div><dt><kbd>${mod}</kbd><kbd>↵</kbd></dt><dd>Play / restart</dd></div>
-            <div><dt><kbd>Space</kbd></dt><dd>Play / pause</dd></div>
-            <div><dt><kbd>${mod}</kbd><kbd>.</kbd></dt><dd>Stop</dd></div>
-            <div><dt><kbd>←</kbd><kbd>→</kbd> <kbd>Home</kbd></dt><dd>Step bar / start</dd></div>
-            <div><dt><kbd>Ctrl</kbd><kbd>Space</kbd></dt><dd>Autocomplete</dd></div>
-            <div><dt><kbd>${mod}</kbd><kbd>F</kbd></dt><dd>Find</dd></div>
-            <div><dt><kbd>${mod}</kbd><kbd>Z</kbd> / <kbd>${mod}</kbd><kbd>⇧</kbd><kbd>Z</kbd></dt><dd>Undo / redo</dd></div>
-            <div><dt><kbd>O</kbd></dt><dd>Compositions</dd></div>
-            <div><dt><kbd>E</kbd></dt><dd>Show / hide code</dd></div>
-          </dl>
+      <button id="open-sounds" class="head-button" type="button" aria-haspopup="dialog">Sounds</button>
+      <button id="open-guide" class="head-button" type="button" aria-haspopup="dialog">Guide</button>
+      <details class="menu" id="export-menu">
+        <summary class="head-button">Export ${icons.caret}</summary>
+        <div class="menu-panel" role="group" aria-label="Export">
+          <button id="export-daw" type="button" hidden><strong>Send to AGENT DAW</strong><span>A WAV in its Bounces folder</span></button>
+          <button id="export-wav" type="button" aria-label="Export WAV"><strong>Save a WAV</strong><span>One loop, 48 kHz stereo</span></button>
+          <button id="export-score" type="button" aria-label="Export JSON"><strong>Save the song data</strong><span>To play the loop in an app or a game</span></button>
         </div>
       </details>
-      <button id="open-credits" class="header-link" type="button" aria-haspopup="dialog" aria-controls="credits" aria-label="Credits" title="Credits">${icons.credits}<span class="summary-text">Credits</span></button>
-      <a class="header-link" href="https://github.com/TIME-FACTOR/walzer" target="_blank" rel="noreferrer" aria-label="Source on GitHub" title="GitHub">${icons.github}<span class="summary-text">GitHub</span></a>
-      <div class="exports" role="group" aria-label="Export">
-        <button id="export-wav" class="text-button export" aria-label="Export WAV" title="Export WAV">${icons.download}<span>WAV</span></button>
-        <button id="export-score" class="text-button export" aria-label="Export JSON" title="Export JSON">${icons.download}<span>JSON</span></button>
-      </div>
     </div>
   </header>
-  <dialog id="library" class="library-modal" aria-labelledby="library-label">
-    <div class="library-head">
-      <h2 class="label" id="library-label">Compositions</h2>
-      <button id="close-library" class="icon-button" aria-label="Close compositions" title="Close (Esc)">${icons.close}</button>
+  <dialog id="library" class="sheet songs-sheet" aria-labelledby="library-label">
+    <div class="sheet-head">
+      <h2 id="library-label">Press one. Then change it.</h2>
+      <button id="close-library" class="sheet-close" aria-label="Close songs" title="Close (Esc)">${icons.close}</button>
     </div>
-    <div class="library-body">
-      <nav class="library" aria-label="Compositions">
-      <ul class="example-list">${songs
-        .map(
-          (song) =>
-            `<li class="song" style="--example:${song.color}"><button class="song-head" data-song="${song.id}" aria-label="${escapeHtml(`${song.title}, a random version`)}" title="Open a random version"><strong>${escapeHtml(song.title)}</strong><span class="example-kind">${escapeHtml(song.kind)}</span></button><span class="versions" role="group" aria-label="${escapeHtml(song.title)} versions">${song.versions
-              .map(
-                (e) =>
-                  `<button class="version" data-example="${e.id}" aria-pressed="false" aria-label="${escapeHtml(`${song.title} by ${modelName(e.model)}`)}">${escapeHtml(modelName(e.model))}</button>`,
-              )
-              .join("")}</span></li>`,
-        )
-        .join("")}</ul>
-      </nav>
-      <section class="reference" aria-labelledby="reference-label">
-        <h2 class="label" id="reference-label">Syntax</h2>
-        <div class="reference-body">
-          <h3>A song</h3>
-          <pre><code>// Built-in functions: degree, note, song, sound
-const <b>kick</b> = sound(<i>"kick*4"</i>).gain(.9);
-const <b>bass</b> = note(<i>"&lt;c2 eb2 g1 bb1&gt;*4"</i>)
-  .sound(<i>"sawtooth"</i>).lpf(600);
-const <b>lead</b> = degree(<i>"0 2 4 7"</i>).scale(<i>"C4:minor"</i>);
-export default song(
-  { title: <i>"Tide"</i>, bpm: 120, bars: 8 },
-  { kick, bass, 0.5: { lead } });</code></pre>
-          <p>Tracks are parts by name; a number groups the tracks that enter at that intensity. One round of a string is one bar.</p>
-          <h3>Notation</h3>
-          <pre><code>sound(<i>"kick ~ snare [hh hh]"</i>)  <em>// steps, rest, group</em>
-note(<i>"&lt;c3 e3&gt; g3"</i>)          <em>// one per bar</em>
-sound(<i>"kick*2 hh!3 cp@2 sd?"</i>)  <em>// faster, repeat, weight, maybe</em>
-sound(<i>"kick(3,8), [hh | oh]*4"</i>) <em>// rhythm, together, choice</em>
-degree(<i>"0..7"</i>)                  <em>// range</em>
-degree(<i>"[0 2 4 7 4]%8"</i>)         <em>// stepped cycling</em>
-sound(<i>"hh:3 _ sd sd"</i>)          <em>// variant 3, hold</em></code></pre>
-          <p><code>~</code>, <code>-</code> or <code>.</code> rest, <code>_</code> hold. Hover a string for its grid.</p>
-          <h3>Sound</h3>
-          <pre><code>.sound(<i>"grand"</i>).gain(<i>"0.6 0.4"</i>)
-.lpf(sine.slow(8).range(400, 2000))
-.adsr(.01, .2, .5, .3).delay(.25, .125, .4)
-.room(.3).pan(<i>"&lt;0.3 0.7&gt;"</i>)</code></pre>
-          <p>Numbers, notation strings or signals, read when each note starts.</p>
-          <h3>Harmony</h3>
-          <pre><code>chord(<i>"&lt;Cmaj7 A7 Dm7 G7&gt;"</i>).voicing()
-chord(<i>"&lt;Am F&gt;"</i>).arp(<i>"0 1 2 1"</i>)
-degree(<i>"0 2 4 7"</i>).scale(<i>"D4:minor"</i>)</code></pre>
-          <h3>Arrangement</h3>
-          <pre><code>note(<i>"a4 c5"</i>).during(<i>"4-8"</i>)
-chord(<i>"&lt;Am F&gt;"</i>).duck(.4, .18)   <em>// dips with the kick</em></code></pre>
-          <h3>Sounds</h3>
-          <p>Bundled: <code>kick snare hh oh cp rim</code> and more. On demand: <code>gm_*</code>, VCSL. <code>samples('github:…')</code> loads a sample map.</p>
-          <p><b>Opt-in packs:</b> Dirt-Samples names and <code>.bank()</code> drum machines play only after <code>samples('github:tidalcycles/dirt-samples')</code> or <code>samples('github:geikha/tidal-drum-machines')</code>. Neither pack has a verified license: they are fetched at runtime, so do not ship them.</p>
-        </div>
+    <ul class="sleeves" aria-label="Songs">${songs
+      .map(
+        (e) =>
+          `<li><button type="button" class="sleeve" data-example="${e.id}" style="--song:${e.color}" aria-label="Play ${escapeHtml(`${e.title}, ${e.kind}, ${e.bpm} BPM`)}">${sleeve(e.rings, e.color)}<span class="sleeve-kind">${escapeHtml(e.kind)} · ${e.bpm}</span><strong>${escapeHtml(e.title)}</strong><span class="sleeve-text">${escapeHtml(e.text)}</span></button></li>`,
+      )
+      .join("")}</ul>
+    <div class="doors">
+      <button type="button" class="door" data-lesson><strong>Build your first beat</strong><span>Seven small steps, about three minutes. You will hear every word you add.</span></button>
+      <button type="button" class="door" data-guide="g-producer"><strong>Have Producer write one</strong><span>Ask in Agent One and watch it write here, part by part.</span></button>
+    </div>
+  </dialog>
+  <dialog id="sounds" class="sheet sounds-sheet" aria-labelledby="sounds-label">
+    <div class="sheet-head">
+      <h2 id="sounds-label">Sounds</h2>
+      <p>Press a name to hear it. Add writes a part that plays it.</p>
+      <button class="sheet-close" data-close aria-label="Close sounds" title="Close (Esc)">${icons.close}</button>
+    </div>
+    <div class="sheet-body">
+      <section>
+        <h3>Yours</h3>
+        <label class="drop"><input id="sound-files" type="file" accept="audio/*,.wav,.aif,.aiff,.flac,.mp3,.m4a,.ogg" multiple /><span><strong>Drop your samples here</strong> or choose files. They stay on this computer.</span></label>
+        <p id="sound-said" role="status"></p>
+        <div id="my-sounds"></div>
       </section>
-
+      <div id="shelves"></div>
     </div>
+  </dialog>
+  <dialog id="guide" class="sheet guide-sheet" aria-labelledby="guide-label">
+    <div class="sheet-head">
+      <h2 id="guide-label">Guide</h2>
+      <button class="sheet-close" data-close aria-label="Close guide" title="Close (Esc)">${icons.close}</button>
+    </div>
+    ${guideHtml(mod, `${import.meta.env.BASE_URL}THIRD_PARTY_NOTICES.txt`)}
   </dialog>
   <main class="studio" id="studio">
     <section class="editor-pane panel" aria-labelledby="filename">
@@ -171,10 +147,7 @@ chord(<i>"&lt;Am F&gt;"</i>).duck(.4, .18)   <em>// dips with the kick</em></cod
         <span class="file"><span id="filename">composition.music.js</span><span id="dirty" class="dirty" hidden>edited</span></span>
         <span class="pane-tools">
           <span id="compile-state" class="compile-state" data-state="idle" aria-live="off"></span>
-          <span class="code-view" role="group" aria-label="Code style">
-            <button class="text-button" id="style-labels" aria-pressed="false" title="Show track labels in the code">Labels</button>
-            <button class="text-button" id="style-module" aria-pressed="true" title="Show module syntax">Module</button>
-          </span>
+          <button class="text-button" id="style-module" aria-pressed="false" title="Show every word of the code, also the parts SoundScrypt shortens to a label">All code</button>
           <span class="history" role="group" aria-label="History">
             <button id="undo" class="text-button icon-only" aria-label="Undo" aria-keyshortcuts="${mac ? "Meta+Z" : "Control+Z"}" title="Undo (${mod}+Z)" disabled>${icons.undo}</button>
             <button id="redo" class="text-button icon-only" aria-label="Redo" aria-keyshortcuts="${mac ? "Meta+Shift+Z" : "Control+Shift+Z Control+Y"}" title="Redo (${mod}+Shift+Z)" disabled>${icons.redo}</button>
@@ -182,97 +155,64 @@ chord(<i>"&lt;Am F&gt;"</i>).duck(.4, .18)   <em>// dips with the kick</em></cod
           <button id="revert" class="text-button" hidden>Revert</button>
         </span>
       </div>
+      <div id="producer" class="producer" role="log" aria-label="Producer’s steps" hidden></div>
+      <div id="lesson" class="lesson" role="region" aria-label="Your first beat" hidden></div>
       <div id="editor-host" class="editor-host"></div>
       <div id="editor-error" class="editor-error" hidden></div>
     </section>
 
-    <section class="arrangement panel" aria-label="Arrangement">
-      <span id="waveform-status" class="sr-only" role="status"></span>
-      <span id="note-count" class="sr-only"></span>
-      <div class="arr-body">
-        <ol id="track-labels" class="lanes" aria-label="Tracks"></ol>
-        <div class="roll-wrap"><canvas id="roll" role="img" aria-label="Arrangement timeline"></canvas><div id="playhead" class="playhead" hidden></div></div>
+    <section class="deck panel" aria-labelledby="title">
+      <div class="wheel">
+        <canvas id="wheel" aria-hidden="true"></canvas>
+        <button id="play" class="wheel-play" aria-keyshortcuts="Control+Enter Meta+Enter"><span class="play-icon" aria-hidden="true">${icons.play}${icons.pause}${icons.loading}</span><span class="play-label sr-only">Play</span></button>
       </div>
-    </section>
-
-    <section class="deck-tape panel" aria-labelledby="title">
-      <div class="tape-head">
-        <div class="tape-title">
-          <h1 id="title" class="sr-only">Loading…</h1>
-          <dl class="metrics">
-            <div><dt>BPM</dt><dd id="tempo">–</dd></div>
-            <div><dt>Bars</dt><dd id="bars">–</dd></div>
-            <div><dt>Tracks</dt><dd id="tracks">–</dd></div>
-            <div class="metric-bare"><dd id="duration">0:00</dd></div>
-            <div class="metric-loop" data-empty="true"><dt>Loop</dt><dd id="loop-count">–</dd></div>
-          </dl>
+      <div class="deck-info">
+        <h1 id="title">Loading…</h1>
+        <p id="status" class="deck-status" role="status" aria-live="polite"></p>
+        <div class="deck-clock">
+          <div class="clock" role="timer" aria-label="Playback position"><span id="position">0:00</span><span class="clock-frac" id="position-frac" aria-hidden="true">.00</span></div>
+          <button id="stop" class="stop" aria-label="Stop playback" aria-keyshortcuts="Control+. Meta+." title="Stop">${icons.stop}</button>
         </div>
-        <span class="tape-live" aria-hidden="true"></span>
-      </div>
-      <div class="tape-main">
-        <div class="reel-slot" id="reel-left"></div>
-        <div class="tape-center">
-          <div class="clock a-glass" role="timer" aria-label="Playback position"><span id="position">0:00</span><span class="clock-frac" id="position-frac" aria-hidden="true">.00</span></div>
-          <div class="beat-row"><div class="beat-ticks" id="beat-ticks" aria-hidden="true"></div><span class="bar-beat" aria-label="Bar and beat"><span aria-hidden="true">Bar </span><span id="bar-beat">01.1</span></span></div>
-          <div class="transport" role="group" aria-label="Transport">
-            <button id="play" class="transport-button play" aria-keyshortcuts="Control+Enter Meta+Enter"><span class="play-icon" aria-hidden="true">${icons.play}${icons.pause}${icons.loading}</span><span class="play-label">Play</span></button>
-            <button id="stop" class="transport-button stop" aria-label="Stop playback" aria-keyshortcuts="Control+. Meta+." title="Stop">${icons.stop}</button>
-
+        <dl class="metrics">
+          <div><dt>Bar</dt><dd id="bar-beat">01.1</dd></div>
+          <div><dt>BPM</dt><dd id="tempo">–</dd></div>
+          <div><dt>Bars</dt><dd id="bars">–</dd></div>
+          <div><dt>Length</dt><dd id="duration">0:00</dd></div>
+          <div class="metric-loop" data-empty="true"><dt>Round</dt><dd id="loop-count">–</dd></div>
+        </dl>
+        <div class="intensity">
+          <div class="intensity-head">
+            <label for="intensity">Intensity</label>
+            <output id="intensity-value" for="intensity">70<span>%</span></output>
+          </div>
+          <div class="slider">
+            <input id="intensity" aria-label="Intensity" type="range" min="0" max="100" value="70" title="Parts join as this rises. Double-click to reset." />
+            <div class="slider-marks" id="intensity-marks"></div>
           </div>
         </div>
-        <div class="reel-slot" id="reel-right"></div>
       </div>
-      <div class="intensity">
-        <div class="fine a-dial"><input type="range" aria-label="Intensity fine adjustment" title="Drag to adjust intensity · double-click to reset" id="fine" min="0" max="1" step="0.01" value="0.7" /></div>
-        <div class="intensity-head">
-          <label class="label" for="intensity">Intensity</label>
-          <output id="intensity-value" for="intensity">70<span>%</span></output>
-        </div>
-        <div class="slider">
-          <input id="intensity" aria-label="Intensity" class="a-fader" type="range" min="0" max="100" value="70" title="Double-click to reset" />
-          <div class="slider-marks" id="intensity-marks"></div>
-        </div>
-      </div>
-    </section>
-
-    <section class="display panel a-glass" aria-label="Audio display">
-      <div class="display-body">
+      <div class="display" aria-label="Audio display" role="group">
         <div class="viz" id="viz">
           <canvas id="viz-static" aria-hidden="true"></canvas>
           <canvas id="viz-live" role="img" aria-label="Audio display"></canvas>
         </div>
         <div class="viz-meter" aria-hidden="true">
-          <span class="meter-label">Out</span>
           <span class="meter"><span id="viz-meter-fill"></span></span>
           <span id="viz-db">−∞ dB</span>
         </div>
       </div>
     </section>
+
+    <section class="arrangement panel" aria-label="Arrangement">
+      <span id="waveform-status" class="sr-only" role="status"></span>
+      <span id="note-count" class="sr-only"></span><span id="tracks" class="sr-only"></span>
+      <div class="arr-body">
+        <ol id="track-labels" class="lanes" aria-label="Tracks"></ol>
+        <div class="roll-wrap"><canvas id="roll" role="img" aria-label="Arrangement timeline"></canvas><div id="playhead" class="playhead" hidden></div></div>
+      </div>
+    </section>
+    <section id="whatif" class="whatif panel" aria-label="What if"></section>
   </main>
-  <p id="status" class="sr-only" role="status" aria-live="polite"></p>
-  <dialog id="credits" class="library-modal credits-modal" aria-labelledby="credits-label">
-    <div class="library-head">
-      <h2 class="label" id="credits-label">Credits</h2>
-      <button id="close-credits" class="icon-button" aria-label="Close credits" title="Close (Esc)">${icons.close}</button>
-    </div>
-    <div class="credits-body">
-      <p>Exo 2, Geist, Geist Mono and Michroma · SIL OFL 1.1 · <a href="${import.meta.env.BASE_URL}THIRD_PARTY_NOTICES.txt">Licenses</a></p>
-      <p class="credits-copyright">Copyright © 2026 Dominik Scholz · MIT</p>
-      <p>Walzer's own code, example songs and sounds are <strong>MIT</strong> licensed. Third-party parts keep their licenses: the <code>z_*</code> synth ported from ZzFX (MIT) and the sounds below.</p>
-      <h3>Sounds</h3>
-      <dl class="credits-list">
-        <div><dt><a href="https://github.com/tidalcycles/uzu-drumkit" target="_blank" rel="noreferrer">uzu-drumkit</a></dt><dd>drum kit</dd><dd class="credits-license">Unlicense</dd></div>
-        <div><dt><a href="https://vis.versilstudios.com/vcsl.html" target="_blank" rel="noreferrer">VCSL</a></dt><dd>piano, vibes, harp, marimba, timpani</dd><dd class="credits-license">CC0</dd></div>
-        <div><dt><a href="https://github.com/sonic-pi-net/sonic-pi" target="_blank" rel="noreferrer">Sonic Pi</a> · Freesound</dt><dd>drums, cymbals, toms</dd><dd class="credits-license">CC0</dd></div>
-        <div><dt><a href="https://freesound.org/people/f-r-a-g-i-l-e/" target="_blank" rel="noreferrer">f-r-a-g-i-l-e</a> · Freesound</dt><dd>vocal chops</dd><dd class="credits-license">CC0</dd></div>
-        <div><dt><a href="https://github.com/felixroos/webaudiofontdata" target="_blank" rel="noreferrer">FluidR3 · webaudiofontdata</a></dt><dd>GM instruments (<code>gm_*</code>)</dd><dd class="credits-license">MIT</dd></div>
-      </dl>
-      <p class="credits-note">Dirt-Samples and the drum machines pack are opt-in: they play only in a song that loads them with <code>samples('github:…')</code>, straight from GitHub; Walzer never ships them, does not write them to its sample cache and requests them with <code>no-store</code>. Neither has a verified license, so do not ship them or exports that contain them.</p>
-      <h3>Software</h3>
-      <p>CodeMirror, Lezer, Tonal, Phosphor, fundsp, RustFFT, serde (MIT / Apache-2.0 / Zlib).</p>
-      <p><a href="${import.meta.env.BASE_URL}THIRD_PARTY_NOTICES.txt" target="_blank" rel="noreferrer">Third-party notices</a></p>
-    </div>
-  </dialog>
   </div>`;
 
 bindStudio();
@@ -300,6 +240,8 @@ function loadSession(): Session {
   }
 }
 const session = loadSession();
+/** Nobody has opened a song here yet: Songs greets them. */
+const firstVisit = session.exampleId === undefined;
 /** The song the editor opens with: the one open before a reload, else the first. */
 function startExample() {
   const id = session.exampleId;
@@ -378,6 +320,7 @@ const loader = new AssetLoader({
   decode: decodeWithWebAudio,
   cache: "walzer-samples",
   audio: audioFolder,
+  fetch: fetchWithMine,
 });
 const progressText = (p: LoadProgress) =>
   `Loading samples… ${p.done}/${p.total}${p.bytes > 1e6 ? ` · ${(p.bytes / 1e6).toFixed(1)} MB` : ""}`;
@@ -430,6 +373,7 @@ function unverifiedText(prepared: Prepared) {
     .filter(
       ([id, asset]) =>
         prepared.samples[id] &&
+        !isMine(id) &&
         isUnverifiedSource({ license: asset.license ?? "" }, id),
     )
     .map(([, asset]) => asset.name);
@@ -454,14 +398,18 @@ const editor = createEditor($("editor-host"), {
   onPaste: (before) =>
     (pasted = { text: editor.text(), before, needed: lastNeeds }),
 });
-for (const mode of ["labels", "module"]) {
-  $("style-" + mode).onclick = () => {
-    const labels = mode === "labels";
-    editor.labels(labels);
-    $("style-labels").setAttribute("aria-pressed", String(labels));
-    $("style-module").setAttribute("aria-pressed", String(!labels));
-  };
-}
+/** Labels stand in for `const kick =`: a song reads as a list of parts. */
+const allCodeKey = "walzer:all-code";
+let allCode = false;
+const showAllCode = (all: boolean) => {
+  allCode = all;
+  editor.labels(!all);
+  $("style-module").setAttribute("aria-pressed", String(all));
+  try {
+    localStorage.setItem(allCodeKey, all ? "1" : "0");
+  } catch {}
+};
+$("style-module").onclick = () => showAllCode(!allCode);
 Object.assign(editor.view.contentDOM, {
   studioEditor: { view: editor.view },
 });
@@ -520,6 +468,7 @@ function edited() {
       playing ? "playing" : "idle",
     );
   setCompileState("pending");
+  whatIf.render();
   // No debounce: the view follows every keystroke that compiles (see preview()).
   void preview();
 }
@@ -662,6 +611,7 @@ function compileSource(slot: "main" | "preview" | "export" = "main") {
       source,
       packs: samplePacks(),
       maps: sampleMaps(),
+      mine: mineForCompiler(),
     });
   });
 }
@@ -706,10 +656,12 @@ async function preview() {
     if (!loading) {
       showScore(value, !playing);
       showAudio(value);
+      shown = value;
     }
     if (playing) return liveUpdate(value);
     editor.release(value.snapshot);
     setCompileState("ok");
+    if (!loading) primeSoon(value);
     if (!loading && value.compiled.warnings.length)
       status(`Compiles.${warningText(value.compiled.warnings)}`);
   } catch (error) {
@@ -1010,13 +962,6 @@ const highlight = new Highlighter();
 
 /* ---------- Views ---------- */
 
-// Depth of field toward the back of the field; list edges soften under scroll.
-edgeBlur($("viz"), "top", { size: "42%", max: 6, fade: 0.2 });
-scrollBlur(document.querySelector<HTMLElement>(".library")!, {
-  size: "56px",
-  max: 8,
-  fade: 0.6,
-});
 const visualizer = new Visualizer($("viz-live"), $("viz-static"), {
   analyser: () => player?.getAnalyser(),
   position: () => player?.position() ?? 0,
@@ -1078,14 +1023,66 @@ arrangement.editing = {
     ),
   locked: (track) => trackEditable(editor.text(), track),
 };
-const tape = new TapeTransport(
-  { left: $("reel-left"), right: $("reel-right"), ticks: $("beat-ticks") },
-  { bar: $("bar-beat"), frac: $("position-frac") },
-);
+const tape = new BeatWheel($<HTMLCanvasElement>("wheel"), {
+  bar: $("bar-beat"),
+  frac: $("position-frac"),
+});
+tape.silent = (track) => {
+  const joins = score?.tracks.find((t) => t.name === track)?.intensity ?? 0;
+  return (
+    arrangement.isSilenced(track) || intensityGain(joins, intensity) < 0.05
+  );
+};
+/** Code an action writes: applied as one undoable edit, lit, and heard. */
+function write(changes: SourceChange[], said: string) {
+  const at = Math.min(...changes.map((c) => c.from));
+  editor.apply(changes, { reveal: false, userEvent: "input.whatif" });
+  const first = changes.find((c) => c.from === at)!;
+  editor.flash(at, at + Math.max(first.insert.length, 1));
+  if (!playing && !loading) void start();
+  status(said, "playing");
+}
+const whatIf = new WhatIf($("whatif"), {
+  text: () => editor.text(),
+  write,
+  refuse: (reason) => status(reason, playing ? "playing" : "error"),
+});
+const markPicked = () => {
+  for (const lane of document.querySelectorAll<HTMLElement>(".lane-label"))
+    lane.classList.toggle(
+      "is-picked",
+      lane.querySelector(".lane-name")?.textContent === whatIf.track,
+    );
+};
+$("track-labels").addEventListener("click", (event) => {
+  const target = event.target as HTMLElement;
+  if (target.closest("button, input")) return;
+  const name = target
+    .closest(".lane-label")
+    ?.querySelector(".lane-name")?.textContent;
+  if (!name) return;
+  whatIf.pick(name);
+  markPicked();
+});
 const slider = new IntensitySlider(intensityInput, $("intensity-marks"));
 let lastMeter = 0;
+/** When the output was last above silence, to notice a song nobody can hear. */
+let lastLoud = 0,
+  warnedQuiet = false;
 visualizer.onLevel = (peak) => {
   const now = performance.now();
+  if (peak > 0.0005) {
+    lastLoud = now;
+    warnedQuiet = false;
+  } else if (playing && !paused && !warnedQuiet && now - lastLoud > 5000) {
+    warnedQuiet = true;
+    status(
+      audioContext?.state === "running"
+        ? "This part of the song is silent. Raise Intensity or check for a lit M."
+        : "Your Mac is holding the sound back. Press Stop, then Play.",
+      "error",
+    );
+  }
   if (now - lastMeter < 100 && peak > 0) return;
   lastMeter = now;
   const db = peak > 0.00001 ? 20 * Math.log10(peak) : -Infinity;
@@ -1103,8 +1100,9 @@ function showScore(compiled: Compiled, transport = true) {
   const value = compiled.view;
   score = value;
   colors = value.tracks.map((_, i) => trackColor(value, i));
-  $("title").textContent =
-    value.title || exampleById(currentExample)?.title || "Untitled";
+  const title = value.title || exampleById(currentExample)?.title || "Untitled";
+  for (const id of ["title", "library-title", "filename"])
+    $(id).textContent = title;
   $("tempo").textContent = String(value.bpm);
   $("bars").textContent = String(Math.round(value.bars * 1000) / 1000);
   $("tracks").textContent = String(value.tracks.length);
@@ -1121,6 +1119,9 @@ function showScore(compiled: Compiled, transport = true) {
       .filter((mark) => mark.value > 0),
   );
   arrangement.setScore(value, colors);
+  tape.setColors(colors);
+  whatIf.setScore(value, colors);
+  markPicked();
   editor.setTrackColors(
     Object.fromEntries(
       value.tracks.map((t, i) => [t.name, colors[i % colors.length]!]),
@@ -1187,11 +1188,9 @@ function stop() {
   clearLiveUpdates();
   setCompileState("idle");
   clearLive();
-  player?.dispose();
+  // The context stays: opening another one costs time at the next Play.
+  player?.dispose(false);
   player = undefined;
-  if (audioContext && audioContext.state !== "closed")
-    void audioContext.close();
-  audioContext = undefined;
   setPlayButton("idle");
   showCue();
   visualizer.setActive(false);
@@ -1201,6 +1200,7 @@ function halt() {
   if (!playing && !loading) return;
   stop();
   status("Stopped.");
+  if (shown) void prime(shown);
 }
 async function pause() {
   const target = player;
@@ -1242,11 +1242,7 @@ function seekTo(seconds: number) {
   if (!playing || !player) {
     cue = position;
     showCue();
-    status(
-      cue
-        ? `Play starts at ${time(cue)}.`
-        : `Ready. Press play or ${mod}+Enter to hear the composition.`,
-    );
+    status(cue ? `Play starts at ${time(cue)}.` : "Press Play.");
     return;
   }
   const target = player;
@@ -1261,28 +1257,91 @@ function seekTo(seconds: number) {
   });
   follow();
 }
+/* ---------- Ready before Play ---------- */
+
+// Building a song's engine (its rooms above all) takes the audio thread seconds in WebKit.
+// So it is built as soon as a song is open, and Play only has to say go.
+interface Primed {
+  text: string;
+  value: Compiled;
+  prepared: Prepared;
+  player: WasmPlayer;
+}
+/** The song on screen, as last compiled. */
+let shown: Compiled | undefined;
+let primed: Primed | undefined,
+  priming = 0;
+function dropPrimed() {
+  priming++;
+  primed?.player.dispose(false);
+  primed = undefined;
+}
+/** The one audio context. Undefined where a page may not start sound before a click. */
+async function readyContext() {
+  if (!audioContext || audioContext.state === "closed")
+    audioContext = new AudioContext({ latencyHint: "interactive" });
+  const context = audioContext;
+  if (context.state !== "running")
+    await Promise.race([
+      context.resume().catch(() => {}),
+      new Promise((done) => setTimeout(done, 400)),
+    ]);
+  return (context.state as string) === "running" ? context : undefined;
+}
+/** While typing, only the version that rests is worth an engine. */
+let primeTimer: ReturnType<typeof setTimeout> | undefined;
+function primeSoon(value: Compiled) {
+  clearTimeout(primeTimer);
+  primeTimer = setTimeout(() => void prime(value), 500);
+}
+async function prime(value: Compiled) {
+  dropPrimed();
+  if (playing || loading) return;
+  const id = priming,
+    text = value.snapshot.text;
+  const prepared = await withSamples(value.compiled);
+  if (id !== priming || playing || loading) return;
+  const context = await readyContext();
+  if (!context || id !== priming || playing || loading) return;
+  const next = new WasmPlayer(context);
+  try {
+    await next.load(prepared);
+  } catch {
+    return next.dispose(false);
+  }
+  if (id !== priming || playing || loading) return next.dispose(false);
+  primed = { text, value, prepared, player: next };
+  document.body.dataset.primed = text.length ? "true" : "";
+}
 async function start() {
   // Restarting goes back to the beginning; from a stop, Play starts at the parked playhead.
   const from = playing || loading ? 0 : cue;
   stop();
   const token = generation;
   loading = true;
+  const ready =
+    primed && primed.text === editor.text() && !from ? primed : undefined;
+  if (ready) primed = undefined;
+  else dropPrimed();
   setPlayButton("loading");
-  status("Compiling composition…", "busy");
+  status("Getting the song ready…", "busy");
   let compiled = false;
   try {
     // Resume directly in the click/keyboard gesture, before compilation or network awaits.
-    const context = new AudioContext({ latencyHint: "interactive" });
-    audioContext = context;
+    if (!audioContext || audioContext.state === "closed")
+      audioContext = new AudioContext({ latencyHint: "interactive" });
+    const context = audioContext;
     const resumed = context.resume();
     void resumed.catch(() => {});
+    if (ready) return await go(ready, resumed, token);
     const value = await compileSource("main");
     if (token !== generation) return editor.release(value.snapshot);
     compiled = true;
     setCompileState("ok");
     showScore(value);
+    shown = value;
     sounding = { ...value, version: 0, bar: 0 };
-    status("Loading instruments…", "busy");
+    status("Loading its sounds…", "busy");
     // Start without waiting for every sample: once the sounds of the first
     // seconds are in, play; the rest join at the next bar as they arrive.
     const { order, soon } = firstUse(value.compiled, from, 4);
@@ -1328,6 +1387,7 @@ async function start() {
     }
     playing = true;
     loading = false;
+    lastLoud = performance.now();
     setPlayButton("playing");
     document.body.classList.add("is-playing");
     visualizer.setActive(true);
@@ -1350,6 +1410,33 @@ async function start() {
     if (!compiled) setCompileState("error", message(error));
     status(message(error), "error");
   }
+}
+/** Plays a song whose engine already stands. */
+async function go(ready: Primed, resumed: Promise<void>, token: number) {
+  const next = ready.player;
+  player = next;
+  await resumed;
+  if (token !== generation) return;
+  next.setControl("intensity", intensity);
+  next.setMutedTracks(arrangement.silencedTracks());
+  await next.play();
+  if (token !== generation) return;
+  const snapshot = editor.snapshot();
+  sounding = { ...ready.value, snapshot, version: 0, bar: 0 };
+  playing = true;
+  loading = false;
+  lastLoud = performance.now();
+  setPlayButton("playing");
+  document.body.classList.add("is-playing");
+  visualizer.setActive(true);
+  status(
+    `Playing.${missingText(ready.prepared)}${warningText(ready.value.compiled.warnings)}`,
+    "playing",
+  );
+  editor.setSourceMap(snapshot, ready.value.compiled.spans);
+  forget(sounding);
+  highlight.reset(sounding);
+  animate();
 }
 let frame = 0;
 function animate() {
@@ -1378,17 +1465,20 @@ document.addEventListener("visibilitychange", () => {
 
 /* ---------- Examples ---------- */
 
-async function choose(id: string) {
+async function choose(id: string, play = false) {
   const example = exampleById(id);
   if (!example) return;
   stop();
+  dropPrimed();
+  shown = undefined;
   arrangement.resetMix();
+  if (id !== LESSON) lesson.end();
   const token = generation;
   currentExample = id;
   saveSession();
   editor.setText(drafts.get(id) ?? example.source);
   setDirty(drafts.has(id));
-  $("filename").textContent = `${id}.music.js`;
+  $("filename").textContent = example.title;
   $("library-title").textContent = example.title;
   document
     .querySelectorAll<HTMLButtonElement>("[data-example]")
@@ -1397,87 +1487,222 @@ async function choose(id: string) {
       button.classList.toggle("selected", selected);
       button.setAttribute("aria-pressed", String(selected));
     });
-  document
-    .querySelectorAll(".song")
-    .forEach((row) =>
-      row.classList.toggle("selected", !!row.querySelector(".selected")),
-    );
-  status("Compiling…", "busy");
+  if (play) return start();
+  status("Getting the song ready…", "busy");
   try {
     const value = await compileSource();
     editor.release(value.snapshot);
     if (token !== generation) return;
     setCompileState("ok");
     showScore(value);
+    shown = value;
+    // The engine first: drawing the waveforms would compete with it for the processor.
+    await Promise.race([
+      prime(value),
+      new Promise((done) => setTimeout(done, 4000)),
+    ]);
+    // An edit made meanwhile draws its own waveforms.
+    if (token !== generation || score !== value.view) return;
     showAudio(value);
-    status(
-      `Ready. Press play or ${mod}+Enter to hear the composition.${warningText(value.compiled.warnings)}`,
-    );
+    status(`Press Play.${warningText(value.compiled.warnings)}`);
   } catch (error) {
     if (token !== generation) return;
     setCompileState("error", message(error));
     status(message(error), "error");
   }
 }
-/* ---------- Compositions: a modal opened from the top bar ---------- */
+/* ---------- Songs, Sounds, Guide: sheets opened from the top bar ---------- */
 
-const library = $<HTMLDialogElement>("library");
+const library = $<HTMLDialogElement>("library"),
+  guide = $<HTMLDialogElement>("guide"),
+  soundsSheet = $<HTMLDialogElement>("sounds");
+const sheets = [library, guide, soundsSheet];
+const sheetOpen = () => sheets.some((s) => s.open);
+for (const sheet of sheets) {
+  // A click on the backdrop (the dialog element itself, outside its content) closes it.
+  sheet.addEventListener("click", (e) => {
+    const target = e.target as HTMLElement;
+    if (target === sheet || target.closest("[data-close]")) sheet.close();
+  });
+  sheet.addEventListener("close", stopTry);
+}
 function openLibrary() {
-  if (library.open) return;
-  library.showModal();
-  library.querySelector<HTMLButtonElement>(".version.selected")?.focus();
+  if (!sheetOpen()) library.showModal();
 }
 $("open-library").onclick = openLibrary;
 $("close-library").onclick = () => library.close();
-// A click on the backdrop (the dialog element itself, outside its content) closes it.
-library.addEventListener("click", (e) => {
-  if (e.target === library) library.close();
-});
 library.addEventListener("close", () => $("open-library").focus());
-
-const credits = $<HTMLDialogElement>("credits");
-$("open-credits").onclick = () => credits.showModal();
-$("close-credits").onclick = () => credits.close();
-credits.addEventListener("click", (e) => {
-  if (e.target === credits) credits.close();
-});
-/** The song's name opens one of its versions at random, another one than is open. */
-function chooseSong(id: string) {
-  const versions = songs.find((s) => s.id === id)?.versions ?? [];
-  const others = versions.filter((e) => e.id !== currentExample);
-  const pool = others.length ? others : versions;
-  const pick = pool[Math.floor(Math.random() * pool.length)];
-  if (pick) void choose(pick.id);
-}
-/** Arrow keys move through the songs and versions: left and right in reading
- * order, up and down to the same column in the song above or below. */
-const versionGrid = [...document.querySelectorAll(".song")].map((row) => [
-  ...row.querySelectorAll<HTMLButtonElement>("[data-song], [data-example]"),
-]);
-const libraryButtons = versionGrid.flat();
-libraryButtons.forEach((button, i) => {
+for (const button of library.querySelectorAll<HTMLButtonElement>(
+  "[data-example]",
+))
   button.onclick = () => {
     library.close();
-    if (button.dataset.song) chooseSong(button.dataset.song);
-    else void choose(button.dataset.example!);
+    void choose(button.dataset.example!, true);
   };
-  button.onkeydown = (e) => {
-    const across = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
-    const down = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
-    if (!across && !down) return;
-    e.preventDefault();
-    if (across) {
-      const n = libraryButtons.length;
-      libraryButtons[(i + across + n) % n]!.focus();
-      return;
-    }
-    const row = versionGrid.findIndex((r) => r.includes(button));
-    const column = versionGrid[row]!.indexOf(button);
-    const next =
-      versionGrid[(row + down + versionGrid.length) % versionGrid.length]!;
-    next[Math.min(column, next.length - 1)]!.focus();
-  };
+function openGuide(section?: string) {
+  library.close();
+  if (!guide.open) guide.showModal();
+  if (section) document.getElementById(section)?.scrollIntoView();
+}
+$("open-guide").onclick = () => openGuide();
+document.addEventListener("click", (event) => {
+  const target = event.target as HTMLElement;
+  const menu = $<HTMLDetailsElement>("export-menu");
+  if (menu.open && !target.closest("summary")) menu.open = false;
+  const door = target.closest<HTMLElement>("[data-guide]");
+  if (door) return openGuide(door.dataset.guide);
+  if (target.closest("[data-lesson]")) return beginLesson();
+  const link = target.closest<HTMLAnchorElement>(".guide-nav a");
+  if (link) {
+    event.preventDefault();
+    document.querySelector(link.hash)?.scrollIntoView({ behavior: "smooth" });
+  }
+  const ask = target.closest<HTMLElement>("[data-ask]");
+  if (ask)
+    void navigator.clipboard.writeText(ask.dataset.ask!).then(
+      () => (ask.querySelector("span")!.textContent = "Copied"),
+      () => (ask.querySelector("span")!.textContent = "Select and copy"),
+    );
 });
+
+/* ---------- Hear one thing: a sound or an idea from the guide ---------- */
+
+let trying: WasmPlayer | undefined,
+  tryButton: HTMLElement | undefined,
+  tryId = 0;
+function stopTry() {
+  tryId++;
+  trying?.dispose(false);
+  trying = undefined;
+  tryButton?.removeAttribute("data-on");
+  tryButton = undefined;
+}
+/** Plays an expression by itself; the song waits. `loop` repeats it until stopped. */
+async function tryOut(expression: string, loop: boolean, button?: HTMLElement) {
+  const same = button && button === tryButton;
+  stopTry();
+  if (same) return;
+  if (playing && !paused) void pause();
+  const id = tryId;
+  tryButton = button;
+  button?.setAttribute("data-on", "");
+  if (!audioContext || audioContext.state === "closed")
+    audioContext = new AudioContext({ latencyHint: "interactive" });
+  const context = audioContext;
+  const resumed = context.resume();
+  void resumed.catch(() => {});
+  try {
+    const compiled = await compileText(
+      `export default song({ bpm: ${loop ? 110 : 90}, bars: ${loop ? 4 : 1}, loop: ${loop}, tail: 3 }, { one: ${expression} });`,
+    );
+    const prepared = await withSamples(compiled);
+    if (id !== tryId) return;
+    if (prepared.missing.length) throw new Error("This sound did not load.");
+    const next = (trying = new WasmPlayer(context));
+    await next.load(prepared);
+    await resumed;
+    if (id !== tryId) return;
+    next.setControl("intensity", 1);
+    await next.play();
+  } catch (error) {
+    if (id === tryId) {
+      stopTry();
+      status(message(error), "error");
+    }
+  }
+}
+/** One compile of text that is not the open song. */
+function compileText(source: string) {
+  const worker = compilerWorker();
+  return new Promise<CompiledScore>((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      worker.terminate();
+      reject(new Error("That took too long to compile."));
+    }, 4000);
+    worker.onmessage = ({ data }) => {
+      clearTimeout(timeout);
+      worker.terminate();
+      const reply = data as { error?: unknown };
+      if (reply?.error !== undefined)
+        return reject(new Error(String(reply.error).slice(0, 500)));
+      try {
+        resolve(checkCompiled(reply, source.length));
+      } catch (error) {
+        reject(error as Error);
+      }
+    };
+    worker.onerror = (e) => {
+      clearTimeout(timeout);
+      worker.terminate();
+      reject(new Error(e.message || "The compiler worker failed to start."));
+    };
+    worker.postMessage({
+      source,
+      packs: samplePacks(),
+      maps: sampleMaps(),
+      mine: mineForCompiler(),
+    });
+  });
+}
+for (const button of guide.querySelectorAll<HTMLElement>("[data-try]"))
+  button.onclick = () =>
+    void tryOut(GUIDE_TRIES[button.dataset.try!]!, true, button);
+
+const sounds = new Sounds(soundsSheet, {
+  hear: (sound) => void tryOut(sound.hear, false),
+  add(sound) {
+    addPart(sound.name, sound.part, `${sound.label}, added from Sounds.`);
+  },
+  changed: () => void preview(),
+});
+$("open-sounds").onclick = () => sounds.show();
+function addPart(wish: string, code: string, comment: string) {
+  const { name, changes } = addTrack(editor.text(), wish, code, comment);
+  write(changes, `${name} joins at the next bar.`);
+  whatIf.track = name;
+  return name;
+}
+
+/* ---------- Your first beat ---------- */
+
+/** Replaces the code with `text`, touching and lighting only what differs. */
+function morph(text: string, said = "It joins at the next bar.") {
+  const old = editor.text();
+  if (old === text) return;
+  let from = 0;
+  while (from < old.length && from < text.length && old[from] === text[from])
+    from++;
+  let end = 0;
+  while (
+    end < old.length - from &&
+    end < text.length - from &&
+    old[old.length - 1 - end] === text[text.length - 1 - end]
+  )
+    end++;
+  write(
+    [
+      {
+        from,
+        to: old.length - end,
+        insert: text.slice(from, text.length - end),
+      },
+    ],
+    said,
+  );
+}
+const lesson = new Lesson($("lesson"), {
+  text: () => editor.text(),
+  morph,
+  close: () => lesson.end(),
+});
+function beginLesson() {
+  for (const sheet of sheets) sheet.close();
+  drafts.delete(LESSON);
+  void choose(LESSON, true);
+  if (studio.classList.contains("code-collapsed")) setCodeCollapsed(false);
+  lesson.go(0);
+}
+
 $("undo").onclick = () => editor.undo();
 $("redo").onclick = () => editor.redo();
 $("revert").onclick = () => {
@@ -1502,52 +1727,12 @@ arrangement.onSeek = seekTo;
 $("stop").onclick = () => {
   stop();
   status("Stopped.");
-};
-// The host can send either a normalized level or a percentage.
-const fine = $<HTMLInputElement>("fine");
-fine.oninput = () => {
-  intensityInput.value = String(Math.round(Number(fine.value) * 100));
-  intensityInput.dispatchEvent(new Event("input"));
-};
-fine.ondblclick = () => {
-  fine.value = "0.7";
-  fine.dispatchEvent(new Event("input"));
-};
-let drag: { y: number; value: number } | undefined;
-fine.onpointerdown = (e) => {
-  e.preventDefault();
-  fine.focus();
-  fine.setPointerCapture(e.pointerId);
-  drag = { y: e.clientY, value: Number(fine.value) };
-};
-fine.onpointermove = (e) => {
-  if (!drag || !fine.hasPointerCapture(e.pointerId)) return;
-  fine.value = String(
-    drag.value + (drag.y - e.clientY) / (e.shiftKey ? 1000 : 140),
-  );
-  fine.dispatchEvent(new Event("input"));
-};
-fine.onlostpointercapture = () => {
-  drag = undefined;
-};
-fine.onkeydown = (e) => {
-  if (!e.key.startsWith("Arrow")) return;
-  e.preventDefault();
-  fine.value = String(
-    Number(fine.value) +
-      (/Up|Right/.test(e.key) ? 1 : -1) * (e.shiftKey ? 0.01 : 0.05),
-  );
-  fine.dispatchEvent(new Event("input"));
+  if (shown) void prime(shown);
 };
 intensityInput.oninput = () => {
   intensity = Number(intensityInput.value) / 100;
   $("intensity-value").firstChild!.textContent = String(
     Math.round(intensity * 100),
-  );
-  fine.value = String(intensity);
-  fine.parentElement!.style.setProperty(
-    "--turn",
-    intensity * 270 - 135 + "deg",
   );
   slider.setValue(intensity);
   player?.setControl("intensity", intensity);
@@ -1615,12 +1800,12 @@ document.addEventListener("keydown", (e) => {
     e.preventDefault();
     halt();
   } else if (modKey || e.altKey || typing(e.target)) return;
-  else if (e.key === " " && e.target === document.body) {
+  else if (e.key === " " && e.target === document.body && !sheetOpen()) {
     e.preventDefault();
     loading ? halt() : playPause();
   } else if (
     score &&
-    !library.open &&
+    !sheetOpen() &&
     (e.key === "ArrowLeft" || e.key === "ArrowRight" || e.key === "Home")
   ) {
     e.preventDefault();
@@ -1635,17 +1820,14 @@ document.addEventListener("keydown", (e) => {
           ? Math.max(0, Math.ceil(at / bar - 0.05) - 1) * bar
           : (Math.floor(at / bar + 0.05) + 1) * bar;
     seekTo(score.loop && next >= length - 1e-6 ? 0 : next);
-  } else if ((e.key === "o" || e.key === "O") && !library.open) {
+  } else if ((e.key === "o" || e.key === "O") && !sheetOpen()) {
     e.preventDefault();
     openLibrary();
-  } else if ((e.key === "e" || e.key === "E") && !library.open) {
+  } else if ((e.key === "e" || e.key === "E") && !sheetOpen()) {
     e.preventDefault();
     toggleCode();
-  } else if (e.key === "Escape") {
-    document
-      .querySelector<HTMLDetailsElement>(".shortcuts[open]")
-      ?.removeAttribute("open");
-  }
+  } else if (e.key === "Escape")
+    $<HTMLDetailsElement>("export-menu").open = false;
 });
 
 /* ---------- Export ---------- */
@@ -1697,54 +1879,233 @@ $<HTMLButtonElement>("export-score").onclick = () =>
       `Score exported as JSON with its samples.${missingText(prepared)}${unverifiedText(prepared)}`,
     );
   });
-$<HTMLButtonElement>("export-wav").onclick = () =>
-  void busy($("export-wav"), async () => {
-    status("Rendering WAV…", "busy");
-    const prepared = await exportCompile();
-    const tail = exportTail(prepared.score);
-    if (prepared.score.seconds + tail > 240)
-      throw new Error(
-        "Browser export is limited to four minutes. Use the native renderer for longer pieces.",
-      );
-    status("Rendering WAV…", "busy");
-    const module = await wasmModule();
-    renderWorker?.terminate();
-    const worker = new Worker(new URL("./render.worker.ts", import.meta.url), {
-      type: "module",
-    });
-    renderWorker = worker;
-    const json = new TextEncoder().encode(JSON.stringify(prepared.score));
-    const bytes = await new Promise<ArrayBuffer>((resolve, reject) => {
-      const timeout = setTimeout(() => {
-        worker.terminate();
-        reject(new Error("Audio render timed out."));
-      }, 180000);
-      worker.onmessage = ({ data }) => {
-        clearTimeout(timeout);
-        worker.terminate();
-        data.error ? reject(new Error(data.error)) : resolve(data.bytes);
-      };
-      worker.onerror = (e) => {
-        clearTimeout(timeout);
-        worker.terminate();
-        reject(new Error(e.message || "The render worker failed."));
-      };
-      worker.postMessage(
-        {
-          score: json.buffer,
-          samples: prepared.samples,
-          module,
-          intensity,
-          tail,
-        },
-        [json.buffer],
-      );
-    });
-    download(bytes, `${currentExample}.wav`, "audio/wav");
-    status(
-      `WAV ready: one loop plus its tail, stereo, 48 kHz.${missingText(prepared)}${unverifiedText(prepared)}`,
+async function renderWav() {
+  status("Rendering the loop…", "busy");
+  const prepared = await exportCompile();
+  const tail = exportTail(prepared.score);
+  if (prepared.score.seconds + tail > 240)
+    throw new Error("A recording can be up to four minutes; use fewer bars.");
+  status("Rendering the loop…", "busy");
+  const module = await wasmModule();
+  renderWorker?.terminate();
+  const worker = new Worker(new URL("./render.worker.ts", import.meta.url), {
+    type: "module",
+  });
+  renderWorker = worker;
+  const json = new TextEncoder().encode(JSON.stringify(prepared.score));
+  const bytes = await new Promise<ArrayBuffer>((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      worker.terminate();
+      reject(new Error("Audio render timed out."));
+    }, 180000);
+    worker.onmessage = ({ data }) => {
+      clearTimeout(timeout);
+      worker.terminate();
+      data.error ? reject(new Error(data.error)) : resolve(data.bytes);
+    };
+    worker.onerror = (e) => {
+      clearTimeout(timeout);
+      worker.terminate();
+      reject(new Error(e.message || "The render worker failed."));
+    };
+    worker.postMessage(
+      {
+        score: json.buffer,
+        samples: prepared.samples,
+        module,
+        intensity,
+        tail,
+      },
+      [json.buffer],
     );
   });
+  return {
+    bytes,
+    note: `${missingText(prepared)}${unverifiedText(prepared)}`,
+  };
+}
+$<HTMLButtonElement>("export-wav").onclick = () =>
+  void busy($("export-wav"), async () => {
+    const { bytes, note } = await renderWav();
+    download(bytes, `${currentExample}.wav`, "audio/wav");
+    status(`WAV saved: one loop and its tail, stereo, 48 kHz.${note}`);
+  });
+$<HTMLButtonElement>("export-daw").onclick = () =>
+  void busy($("export-daw"), async () => {
+    const { bytes, note } = await renderWav();
+    const name = `soundscrypt-${currentExample}-${Date.now()}.wav`;
+    const reply = await fetch(`/v1/bounce?name=${encodeURIComponent(name)}`, {
+      method: "POST",
+      headers: { "Content-Type": "audio/wav" },
+      body: bytes,
+    });
+    if (!reply.ok)
+      throw new Error("AGENT DAW did not take the WAV. Save it instead.");
+    const info = (await reply.json().catch(() => ({}))) as { file?: string };
+    status(`In AGENT DAW’s Bounces: ${info.file ?? name}.${note}`);
+  });
+$("export-daw").hidden = import.meta.env.BASE_URL !== "/soundscrypt/";
+
+/* ---------- Producer: the bot's side of this window ---------- */
+
+const strip = new ProducerStrip($("producer"));
+/** Compiles what is in the editor now, so an answer to Producer is the truth. */
+async function verdict() {
+  try {
+    const value = await compileSource("export");
+    editor.release(value.snapshot);
+    const { missing } = await withSamples(value.compiled);
+    const { warnings } = value.compiled;
+    return {
+      ok: true,
+      tracks: value.view.tracks.map((t) => t.name),
+      ...(warnings.length ? { warnings: [...warnings] } : {}),
+      // Parts that name these play nothing.
+      ...(missing.length ? { silent: missing } : {}),
+    };
+  } catch (error) {
+    return { ok: false, error: message(error) };
+  }
+}
+const api: StudioApi = {
+  version: 2,
+  state: () => ({
+    title: score?.title || (exampleById(currentExample)?.title ?? ""),
+    song: currentExample,
+    code: editor.text(),
+    playing: playing && !paused,
+    status: $("status").textContent ?? "",
+    error: $("editor-error").hidden ? null : $("editor-error").textContent,
+    bpm: score?.bpm ?? null,
+    bars: score?.bars ?? null,
+    intensity,
+    tracks: (score?.tracks ?? []).map((t, i) => ({
+      name: t.name,
+      drum: isDrum(score!, i),
+      joinsAt: t.intensity,
+      muted: arrangement.isSilenced(t.name),
+      moves: movesFor(score!, i).map((m) => m.id),
+    })),
+  }),
+  async setCode(
+    code,
+    { say = "Writing the song", play = true, typed = true } = {},
+  ) {
+    strip.say(say);
+    lesson.end();
+    for (const sheet of sheets) sheet.close();
+    if (studio.classList.contains("code-collapsed")) setCodeCollapsed(false);
+    const old = editor.text();
+    if (typed && !playing) {
+      // Written part by part, so the artist can follow; each part is lit as it lands.
+      const parts = code.split(/(?<=\n)(?=\n)/);
+      let built = "";
+      for (const part of parts) {
+        const from = built.length;
+        built += part;
+        editor.apply([{ from: 0, to: editor.text().length, insert: built }], {
+          reveal: false,
+          userEvent: "input.producer",
+        });
+        editor.flash(from, built.length);
+        await new Promise((done) =>
+          setTimeout(done, Math.min(420, 2600 / parts.length)),
+        );
+      }
+    } else if (old !== code) {
+      morph(code, say);
+    }
+    const result = await verdict();
+    if (result.ok && play && !playing) void start();
+    return result;
+  },
+  async addPart({ name, code, say }) {
+    strip.say(say ?? `Adding ${name}`);
+    try {
+      const written = addPart(name, code, say ?? `${name}, added by Producer.`);
+      return { ...(await verdict()), name: written };
+    } catch (error) {
+      return { ok: false, error: message(error) };
+    }
+  },
+  whatIf(track, move, on) {
+    const known = score?.tracks.findIndex((t) => t.name === track) ?? -1;
+    if (known < 0) return { ok: false, error: `No part is called "${track}".` };
+    const moves = movesFor(score!, known).map((m) => m.id);
+    const found = moveById(move);
+    if (!found || !moves.includes(move))
+      return { ok: false, error: `No move "${move}" for ${track}.`, moves };
+    strip.say(`${track}: ${found.label.toLowerCase()}`);
+    whatIf.pick(track);
+    markPicked();
+    return { ok: whatIf.run(found, track, on), moves };
+  },
+  transport(mode) {
+    if (mode === "stop") halt();
+    else if (mode === "restart" || (!playing && !loading)) void start();
+    else if (paused) void resume();
+    strip.say(mode === "stop" ? "Stopping" : "Playing");
+    return { ok: true };
+  },
+  async intensity(value) {
+    const goal = Math.max(0, Math.min(1, value > 1 ? value / 100 : value));
+    strip.say(`Intensity to ${Math.round(goal * 100)}%`);
+    const from = intensity;
+    for (let i = 1; i <= 14; i++) {
+      intensityInput.value = String((from + ((goal - from) * i) / 14) * 100);
+      intensityInput.dispatchEvent(new Event("input"));
+      await new Promise((done) => setTimeout(done, 24));
+    }
+    return { ok: true, intensity };
+  },
+  load(name) {
+    const wish = name.trim().toLowerCase();
+    const found = songs.find((e) =>
+      [e.id, e.title.toLowerCase(), e.kind.toLowerCase()].some((x) =>
+        x.includes(wish),
+      ),
+    );
+    if (!found)
+      return {
+        ok: false,
+        error: `No song matches "${name}".`,
+        songs: songs.map((e) => `${e.title} (${e.kind})`),
+      };
+    strip.say(`Opening ${found.title}`);
+    void choose(found.id, playing);
+    return { ok: true, selected: found.title };
+  },
+  mix(track, mode) {
+    const button = [
+      ...document.querySelectorAll<HTMLButtonElement>(`.lane-${mode}`),
+    ].find((b) => b.getAttribute("aria-label")?.endsWith(` ${track}`));
+    if (!button) return { ok: false, error: `No part is called "${track}".` };
+    strip.say(`${mode === "solo" ? "Solo" : "Mute"} ${track}`);
+    button.click();
+    return { ok: true };
+  },
+  export(kind) {
+    strip.say(kind === "daw" ? "Sending the loop to AGENT DAW" : "Exporting");
+    $(kind === "json" ? "export-score" : `export-${kind}`).click();
+    return { ok: true };
+  },
+  say: (text) => strip.say(text),
+  addSound(sound) {
+    addHostSound(sound);
+    if (editor.text().includes("rom(")) void preview();
+  },
+  reference: () => ({
+    songs: songs.map((e) => `${e.title} (${e.kind}, ${e.bpm} BPM)`),
+    sounds: shelves.flatMap((s) => s.sounds.map((x) => x.name)),
+    mySounds: mine().map((x) => x.name),
+    chips: hostSounds().map(
+      (x) => `${x.name}: ${x.label}, ${x.files.length} slices`,
+    ),
+    moves: allMoves.map((m) => `${m.id}: ${m.label} (.${m.call})`),
+    language: LANGUAGE,
+  }),
+};
+Object.assign(window, { SoundScrypt: api });
 
 window.addEventListener("beforeunload", () => {
   arrangement.dispose();
@@ -1755,5 +2116,11 @@ window.addEventListener("beforeunload", () => {
 setPlayButton("idle");
 intensityInput.value = String(Math.round(intensity * 100));
 intensityInput.dispatchEvent(new Event("input"));
-if (examples.length) void choose(currentExample);
-else status("No examples found in examples/*.music.js.", "error");
+try {
+  allCode = localStorage.getItem(allCodeKey) === "1";
+} catch {}
+showAllCode(allCode);
+void loadMine().then(() => {
+  void choose(currentExample);
+  if (firstVisit) openLibrary();
+});

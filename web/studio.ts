@@ -107,6 +107,8 @@ export function bindStudio() {
     .then((r) => r.json())
     .then(theme)
     .catch(() => {});
-  const events = new EventSource("/v1/events");
-  events.addEventListener("theme", (e) => theme(JSON.parse(e.data)));
+  // The host script keeps the one event stream and passes theme changes on.
+  window.addEventListener("studio-theme", (e) =>
+    theme((e as CustomEvent<{ id?: string; kind?: string }>).detail),
+  );
 }

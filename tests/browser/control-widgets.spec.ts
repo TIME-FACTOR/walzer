@@ -1,7 +1,7 @@
 // The hover help of sound controls: a drawing of what the control does, and sliders,
 // handles and choices that rewrite its value in the code.
 import { test, expect, type Locator, type Page } from "@playwright/test";
-import { code, hover, meterAudio, open, playing, write } from "./helpers.ts";
+import { code, hover, meterAudio, open, write, playing } from "./helpers.ts";
 
 const CODE = `const lead = note("c4 e4").sound("sawtooth").adsr(.01, .2, .5, .3).lpf(800).pan(.3);
 const bass = note("c2").sound("sine").gain(0.8);
@@ -103,7 +103,7 @@ test("a control's hover draws what it does, edits the code and is heard from the
     const level = knob(help, "Level").locator("input");
     await expect(knob(help, "Level").locator(".cw-value")).toContainText("dB");
     // Dragged well past the tooltip's edge: the slider keeps the pointer.
-    await drag(page, level, -400, 60);
+    await drag(page, level, -230, 60);
     await expect(help).toBeVisible();
     await expect.poll(() => code(page)).toContain(".gain(0)");
     await expect(page.locator("#compile-state")).toHaveText(

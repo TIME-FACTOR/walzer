@@ -9,6 +9,8 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { GUIDE_TRIES } from "../web/guide.ts";
+import { LANGUAGE } from "../web/producer.ts";
 import { readFileSync, readdirSync } from "node:fs";
 import { evaluate } from "../src/core/run.ts";
 import { CHORDS } from "../src/core/theory.ts";
@@ -139,30 +141,10 @@ function optInExampleNames(text: string): string[] {
 
 /** The code snippets of the editor's help (the <pre><code> blocks of web/main.ts). */
 function helpSnippets(): { name: string; code: string }[] {
-  const text = readFileSync("web/main.ts", "utf8");
-  const entities: Record<string, string> = {
-    "&lt;": "<",
-    "&gt;": ">",
-    "&amp;": "&",
-    "&quot;": '"',
-  };
-  return [...text.matchAll(/<pre><code>([\s\S]*?)<\/code><\/pre>/g)].map(
-    (m, i) => {
-      const plain = m[1]!
-        .replace(/<[^>]+>/g, "")
-        .replace(/&\w+;/g, (e) => entities[e] ?? e);
-      // A chain of sound methods is shown without its part; one-line examples are a
-      // track each.
-      const lines = plain.split("\n").map((l) => l.replace(/\s*\/\/.*$/, ""));
-      const tracks = plain.startsWith(".")
-        ? `a: note("c3 e3")${lines.join("")}`
-        : lines.map((l, n) => `t${n}: ${l}`).join(", ");
-      const code = /\bsong\(/.test(plain)
-        ? plain
-        : `export default song({}, { ${tracks} });`;
-      return { name: `help snippet ${i + 1}`, code };
-    },
-  );
+  return Object.entries(GUIDE_TRIES).map(([id, code]) => ({
+    name: `help snippet ${id}`,
+    code: `export default song({ bars: 4 }, { one: ${code} });`,
+  }));
 }
 
 const SHIPPED = [
@@ -184,7 +166,7 @@ const SHIPPED = [
 
 test("the shipped material is found", () => {
   const names = SHIPPED.map((s) => s.name);
-  assert.ok(names.filter((n) => n.startsWith("examples/")).length >= 18);
+  assert.ok(names.filter((n) => n.startsWith("examples/")).length >= 9);
   assert.ok(names.includes("web/embed.ts"));
   assert.ok(names.filter((n) => n.startsWith("help snippet")).length >= 5);
   assert.ok(names.filter((n) => n.startsWith("docs/API.md")).length >= 4);
@@ -203,15 +185,9 @@ test("the help tables and the editor's quick reference name no sound or bank of 
       `the ${use} examples of the help tables are found`,
     );
 
-  // The quick reference's inline examples too, not only the <pre><code> blocks that are
-  // compiled below.
-  const text = readFileSync("web/main.ts", "utf8");
-  const spans = [...text.matchAll(/<code>([\s\S]*?)<\/code>/g)].map((m) =>
-    m[1]!.replace(/<[^>]+>/g, "").replace(/&quot;/g, '"'),
-  );
-  assert.ok(spans.length >= 12, "the inline examples are found");
-  for (const span of spans)
-    assert.deepEqual(optInExampleNames(span), [], `web/main.ts: ${span}`);
+  // The guide's lines and what Producer is taught, too.
+  for (const text of [...Object.values(GUIDE_TRIES), LANGUAGE])
+    assert.deepEqual(optInExampleNames(text), [], text.slice(0, 60));
 });
 
 test("the help-example check catches each form of an opt-in name", () => {

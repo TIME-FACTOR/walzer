@@ -647,10 +647,33 @@ export interface EditorHandle {
   ): void;
   /** Color each track's own code with its lane color, by track name. */
   setTrackColors(colors: Record<string, string>): void;
+  /** Light a stretch of code for a moment: what an action just wrote. */
+  flash(from: number, to: number): void;
   /** Highlight these spans (indices into the installed source map) as sounding now,
       each at its level (1 while sounding, lower while fading out). */
   setSounding(spans: Sounding[]): void;
 }
+
+const setFlash = StateEffect.define<{ from: number; to: number } | null>();
+const flashField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(value, tr) {
+    let next = value.map(tr.changes);
+    for (const effect of tr.effects)
+      if (effect.is(setFlash))
+        next = effect.value
+          ? Decoration.set([
+              Decoration.mark({ class: "cm-flash" }).range(
+                effect.value.from,
+                effect.value.to,
+              ),
+            ])
+          : Decoration.none;
+    return next;
+  },
+  provide: (field) => EditorView.decorations.from(field),
+});
+let flashTimer: ReturnType<typeof setTimeout> | undefined;
 
 export function createEditor(
   parent: HTMLElement,
@@ -688,7 +711,21 @@ export function createEditor(
     Prec.low(miniNotationPlugin),
     autocompletion({ override: [dslCompletion], icons: false }),
     notationHelp,
-    tooltips({ parent: document.body }),
+    tooltips({
+      parent: document.body,
+      // Help stays over the code: beside it are the controls it would cover, Play first.
+      tooltipSpace: (view) => {
+        const pane = (
+          view.dom.closest(".editor-pane") ?? view.dom
+        ).getBoundingClientRect();
+        return {
+          left: Math.max(0, pane.left),
+          right: Math.min(innerWidth, pane.right),
+          top: 0,
+          bottom: innerHeight,
+        };
+      },
+    }),
     EditorState.tabSize.of(2),
     Prec.highest(
       keymap.of([
@@ -721,6 +758,7 @@ export function createEditor(
       options.onChange();
     }),
     liveField,
+    flashField,
     Prec.lowest(trackField),
     theme,
   ];
@@ -730,18 +768,23 @@ export function createEditor(
     snapshot.changes = null;
     snapshots.delete(snapshot);
   };
+  let labelled = false;
   const view = new EditorView({
     parent,
     state: EditorState.create({ doc: "", extensions }),
   });
   return {
     view,
-    labels: (value: boolean) => view.dispatch({ effects: labelMode.of(value) }),
+    labels(value: boolean) {
+      labelled = value;
+      view.dispatch({ effects: labelMode.of(value) });
+    },
     text: () => view.state.doc.toString(),
     // A fresh state per example: no undo back into the previous composition.
     setText(text) {
       for (const snapshot of snapshots) lose(snapshot);
       view.setState(EditorState.create({ doc: text, extensions }));
+      if (labelled) view.dispatch({ effects: labelMode.of(true) });
       view.scrollDOM.scrollTop = 0;
       options.onHistory?.();
     },
@@ -799,6 +842,21 @@ export function createEditor(
       const current = view.state.field(trackField).colors;
       if (JSON.stringify(current) === JSON.stringify(colors)) return;
       view.dispatch({ effects: setTrackColors.of(colors) });
+    },
+    flash(from, to) {
+      const end = view.state.doc.length;
+      if (view.composing || from >= Math.min(to, end)) return;
+      clearTimeout(flashTimer);
+      view.dispatch({
+        effects: [
+          setFlash.of({ from, to: Math.min(to, end) }),
+          EditorView.scrollIntoView(from, { y: "center" }),
+        ],
+      });
+      flashTimer = setTimeout(
+        () => view.dispatch({ effects: setFlash.of(null) }),
+        2600,
+      );
     },
     setSounding(spans) {
       // Never disturb an IME composition; the next frame catches up.
